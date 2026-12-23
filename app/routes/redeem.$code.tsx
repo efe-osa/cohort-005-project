@@ -12,14 +12,18 @@ import { Ticket, AlertCircle, CheckCircle2, Globe } from "lucide-react";
 import { data } from "react-router";
 import { db } from "~/db";
 import { purchases, coupons, courses, enrollments } from "~/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 
 function getCourseById(id: number) {
   return db.select().from(courses).where(eq(courses.id, id)).get();
 }
 
 function getCouponByCode(code: string) {
-  return db.select().from(coupons).where(eq(coupons.code, code)).get();
+  return db
+    .select()
+    .from(coupons)
+    .where(and(eq(coupons.code, code), isNull(coupons.removedAt)))
+    .get();
 }
 
 function isUserEnrolled(userId: number, courseId: number) {

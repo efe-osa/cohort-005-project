@@ -1,0 +1,451 @@
+import { data } from "react-router";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  max,
+  ne,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import { db } from "~/db";
+import {
+  coupons,
+  courses,
+  enrollments,
+  lessonProgress,
+  lessons,
+  modules,
+  purchases,
+  refundRequests,
+  refunds,
+  users,
+  videoWatchEvents,
+  LessonProgressStatus,
+  RefundRequestStatus,
+} from "~/db/schema";
+import { formatPrice } from "~/lib/utils";
+
+// ─── Email ───
+
+/** There is no mail transport yet, so the message goes to the server log. */
+export function sendEmail(email: {
+  to: string;
+  subject: string;
+  lines: string[];
+}) {
+  const body = [...email.lines, "", "— The Cadence team"].join("\n");
+  console.log(`[email] to=${email.to} subject=${email.subject}\n${body}`);
+}
+
+// ─── How much of a purchase has been used ───
+
+export type Usage =
+  | {
+      kind: "personal";
+      completedLessons: number;
+      totalLessons: number;
+      watchedSeconds: number;
+    }
+  | { kind: "team"; claimedSeats: number; totalSeats: number };
+
+function getLessonIds(courseId: number): number[] {
+  return db
+    .select({ id: lessons.id })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .all()
+    .map((lesson) => lesson.id);
+}
+
+function getCourseUsage(userId: number, courseId: number) {
+  const lessonIds = getLessonIds(courseId);
+
+  const completed = db
+    .selectDistinct({ lessonId: lessonProgress.lessonId })
+    .from(lessonProgress)
+    .where(
+      and(
+        eq(lessonProgress.userId, userId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed),
+        inArray(lessonProgress.lessonId, lessonIds)
+      )
+    )
+    .all();
+
+  // Rewatching costs nothing: only the furthest point in each lesson counts.
+  const furthestPerLesson = db
+    .select({ furthest: max(videoWatchEvents.positionSeconds) })
+    .from(videoWatchEvents)
+    .where(
+      and(
+        eq(videoWatchEvents.userId, userId),
+        inArray(videoWatchEvents.lessonId, lessonIds)
+      )
+    )
+    .groupBy(videoWatchEvents.lessonId)
+    .all();
+
+  return {
+    completedLessons: completed.length,
+    totalLessons: lessonIds.length,
+    watchedSeconds: furthestPerLesson.reduce(
+      (total, row) => total + (row.furthest ?? 0),
+      0
+    ),
+  };
+}
+
+/** A purchase with no Seats at all is not a Team Licence. */
+function getSeatCounts(purchaseId: number) {
+  const seats = db
+    .select({ total: count(), claimed: count(coupons.redeemedByUserId) })
+    .from(coupons)
+    .where(eq(coupons.purchaseId, purchaseId))
+    .get();
+
+  return { totalSeats: seats?.total ?? 0, claimedSeats: seats?.claimed ?? 0 };
+}
+
+function getUsage(purchase: {
+  id: number;
+  userId: number;
+  courseId: number;
+}): Usage {
+  const seats = getSeatCounts(purchase.id);
+  if (seats.totalSeats > 0) return { kind: "team", ...seats };
+  return {
+    kind: "personal",
+    ...getCourseUsage(purchase.userId, purchase.courseId),
+  };
+}
+
+// ─── Refund Eligibility ───
+
+const REFUND_WINDOW_DAYS = 14;
+const MAX_WATCHED_SECONDS = 2 * 60 * 60;
+const MAX_COMPLETED_SHARE = 0.5;
+
+export type RefundEligibility =
+  | {
+      eligible: true;
+      purchase: typeof purchases.$inferSelect;
+      lastDayInWindow: string;
+    }
+  | { eligible: false; status: 403 | 409; message: string };
+
+function getLatestPurchase(userId: number, courseId: number) {
+  return db
+    .select()
+    .from(purchases)
+    .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
+    .orderBy(desc(purchases.createdAt))
+    .get();
+}
+
+function hasOpenRequest(purchaseId: number) {
+  const open = db
+    .select({ id: refundRequests.id })
+    .from(refundRequests)
+    .where(
+      and(
+        eq(refundRequests.purchaseId, purchaseId),
+        eq(refundRequests.status, RefundRequestStatus.Open)
+      )
+    )
+    .get();
+
+  return open !== undefined;
+}
+
+function hasApprovedRequestForCourse(userId: number, courseId: number) {
+  const approved = db
+    .select({ id: refundRequests.id })
+    .from(refundRequests)
+    .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
+    .where(
+      and(
+        eq(purchases.userId, userId),
+        eq(purchases.courseId, courseId),
+        eq(refundRequests.status, RefundRequestStatus.Approved)
+      )
+    )
+    .get();
+
+  return approved !== undefined;
+}
+
+// The window is counted in whole days, not hours — someone who buys at 23:00
+// should still get the whole of their fourteenth day.
+function calendarDay(when: Date): string {
+  const month = String(when.getMonth() + 1).padStart(2, "0");
+  const day = String(when.getDate()).padStart(2, "0");
+  return `${when.getFullYear()}-${month}-${day}`;
+}
+
+function lastDayOfWindow(purchasedAt: string): string {
+  const deadline = new Date(purchasedAt);
+  deadline.setDate(deadline.getDate() + REFUND_WINDOW_DAYS);
+  return calendarDay(deadline);
+}
+
+/**
+ * Whether the user can make a Refund Request for their latest purchase of the
+ * course now, and if not, why. The course page and the refund action both ask
+ * here, so what is offered is what is accepted.
+ */
+export function getRefundEligibility(
+  userId: number,
+  courseId: number
+): RefundEligibility {
+  const refuse = (message: string, status: 403 | 409 = 403) => ({
+    eligible: false as const,
+    status,
+    message,
+  });
+
+  const purchase = getLatestPurchase(userId, courseId);
+  if (!purchase) return refuse("You have not bought this course.");
+
+  if (hasOpenRequest(purchase.id)) {
+    return refuse(
+      "You already have an open refund request for this purchase.",
+      409
+    );
+  }
+
+  if (hasApprovedRequestForCourse(userId, courseId)) {
+    return refuse(
+      "You have already had a refund for this course, so it cannot be refunded again."
+    );
+  }
+
+  if (getSeatCounts(purchase.id).claimedSeats > 0) {
+    return refuse("A claimed team seat cannot be refunded.");
+  }
+
+  const lastDayInWindow = lastDayOfWindow(purchase.createdAt);
+  if (calendarDay(new Date()) > lastDayInWindow) {
+    return refuse(`The ${REFUND_WINDOW_DAYS}-day refund window has closed.`);
+  }
+
+  const usage = getCourseUsage(userId, courseId);
+  if (
+    usage.totalLessons > 0 &&
+    usage.completedLessons / usage.totalLessons >= MAX_COMPLETED_SHARE
+  ) {
+    return refuse(
+      "You have completed too much of this course to request a refund."
+    );
+  }
+  if (usage.watchedSeconds >= MAX_WATCHED_SECONDS) {
+    return refuse(
+      "You have watched too much of this course to request a refund."
+    );
+  }
+
+  return { eligible: true, purchase, lastDayInWindow };
+}
+
+// ─── Review ───
+
+const reviewer = alias(users, "reviewer");
+
+function selectRefundRequests() {
+  return db
+    .select({
+      id: refundRequests.id,
+      status: refundRequests.status,
+      reason: refundRequests.reason,
+      requestedAt: refundRequests.requestedAt,
+      decidedAt: refundRequests.decidedAt,
+      decidedByName: reviewer.name,
+      declineReason: refundRequests.declineReason,
+      refund: { status: refunds.status, amount: refunds.amount },
+      purchaseId: purchases.id,
+      purchasedAt: purchases.createdAt,
+      amountPaid: purchases.amountPaid,
+      buyerId: purchases.userId,
+      buyerName: users.name,
+      buyerEmail: users.email,
+      courseId: purchases.courseId,
+      courseTitle: courses.title,
+      courseSlug: courses.slug,
+    })
+    .from(refundRequests)
+    .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .leftJoin(refunds, eq(refunds.refundRequestId, refundRequests.id))
+    .leftJoin(reviewer, eq(refundRequests.decidedByUserId, reviewer.id))
+    .$dynamic();
+}
+
+type RefundRequestRow = ReturnType<
+  ReturnType<typeof selectRefundRequests>["all"]
+>[number];
+
+function withUsage(row: RefundRequestRow) {
+  return {
+    ...row,
+    usage: getUsage({
+      id: row.purchaseId,
+      userId: row.buyerId,
+      courseId: row.courseId,
+    }),
+  };
+}
+
+/** Open requests oldest first, then the decided ones, latest decision first. */
+export function listRefundRequests() {
+  return {
+    open: selectRefundRequests()
+      .where(eq(refundRequests.status, RefundRequestStatus.Open))
+      .orderBy(asc(refundRequests.requestedAt), asc(refundRequests.id))
+      .all()
+      .map(withUsage),
+    decided: selectRefundRequests()
+      .where(ne(refundRequests.status, RefundRequestStatus.Open))
+      .orderBy(desc(refundRequests.decidedAt), desc(refundRequests.id))
+      .all()
+      .map(withUsage),
+  };
+}
+
+/**
+ * The request, if this Platform Admin may decide it. Throws otherwise. Call it
+ * inside the transaction that writes the decision.
+ */
+function getDecidableRequest(requestId: number, adminId: number) {
+  const request = selectRefundRequests()
+    .where(eq(refundRequests.id, requestId))
+    .get();
+
+  if (!request) throw data("Refund request not found.", { status: 404 });
+
+  if (request.status !== RefundRequestStatus.Open) {
+    throw data("This refund request has already been decided.", {
+      status: 409,
+    });
+  }
+
+  if (request.buyerId === adminId) {
+    throw data("You cannot decide your own refund request.", { status: 403 });
+  }
+
+  return request;
+}
+
+/**
+ * Approves the request, creates its Refund, and takes back what the purchase
+ * gave: the Unclaimed Seats of a Team Licence, or the Buyer's own access.
+ * Progress is kept, so that buying the course again brings it back.
+ */
+export function approveRefundRequest(requestId: number, adminId: number) {
+  const { request, isTeamLicence } = db.transaction(
+    (tx) => {
+      const request = getDecidableRequest(requestId, adminId);
+      const seats = getSeatCounts(request.purchaseId);
+      const isTeamLicence = seats.totalSeats > 0;
+
+      if (seats.claimedSeats > 0) {
+        throw data(
+          "A seat of this team licence has been claimed, so the request can only be declined.",
+          { status: 409 }
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      tx.update(refundRequests)
+        .set({
+          status: RefundRequestStatus.Approved,
+          decidedAt: now,
+          decidedByUserId: adminId,
+        })
+        .where(eq(refundRequests.id, requestId))
+        .run();
+
+      tx.insert(refunds)
+        .values({ refundRequestId: requestId, amount: request.amountPaid })
+        .run();
+
+      if (isTeamLicence) {
+        tx.update(coupons)
+          .set({ removedAt: now })
+          .where(eq(coupons.purchaseId, request.purchaseId))
+          .run();
+      } else {
+        tx.delete(enrollments)
+          .where(
+            and(
+              eq(enrollments.userId, request.buyerId),
+              eq(enrollments.courseId, request.courseId)
+            )
+          )
+          .run();
+      }
+
+      return { request, isTeamLicence };
+    },
+    { behavior: "immediate" }
+  );
+
+  sendEmail({
+    to: request.buyerEmail,
+    subject: `Refund request approved — ${request.courseTitle}`,
+    lines: [
+      `Hi ${request.buyerName},`,
+      "",
+      `We have approved your refund request for "${request.courseTitle}".`,
+      `We are now processing your refund of ${formatPrice(request.amountPaid)}, the amount you paid.`,
+      "",
+      isTeamLicence
+        ? "The seats you bought have been removed, and their codes no longer work."
+        : "Your access to the course has ended. We have kept your progress, so it will be there if you ever buy the course again.",
+    ],
+  });
+}
+
+export function declineRefundRequest(
+  requestId: number,
+  adminId: number,
+  declineReason: string
+) {
+  const request = db.transaction(
+    (tx) => {
+      const request = getDecidableRequest(requestId, adminId);
+
+      tx.update(refundRequests)
+        .set({
+          status: RefundRequestStatus.Declined,
+          decidedAt: new Date().toISOString(),
+          decidedByUserId: adminId,
+          declineReason,
+        })
+        .where(eq(refundRequests.id, requestId))
+        .run();
+
+      return request;
+    },
+    { behavior: "immediate" }
+  );
+
+  sendEmail({
+    to: request.buyerEmail,
+    subject: `Refund request declined — ${request.courseTitle}`,
+    lines: [
+      `Hi ${request.buyerName},`,
+      "",
+      `We have declined your refund request for "${request.courseTitle}".`,
+      "",
+      "The reason:",
+      declineReason,
+      "",
+      "Nothing about your purchase has changed.",
+    ],
+  });
+}

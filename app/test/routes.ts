@@ -1,0 +1,85 @@
+import { RouterContextProvider } from "react-router";
+import { setCurrentUserId, setDevCountry } from "~/lib/session";
+
+const ORIGIN = "http://localhost";
+
+function cookieFrom(setCookie: string) {
+  return setCookie.split(";")[0];
+}
+
+/**
+ * The arguments React Router gives a loader or an action, for a request from
+ * the given user. Pass `form` to make it a POST, and `country` to choose where
+ * the user is.
+ */
+export async function routeArgs<
+  Pattern extends string,
+  Params extends Record<string, string>,
+>(input: {
+  pattern: Pattern;
+  params: Params;
+  userId: number | null;
+  form?: Record<string, string>;
+  country?: string;
+}) {
+  const path = input.pattern.replace(
+    /:(\w+)/g,
+    (_, name: string) => input.params[name] ?? ""
+  );
+  const url = new URL(path, ORIGIN);
+
+  const headers = new Headers();
+  if (input.userId !== null) {
+    headers.set(
+      "Cookie",
+      cookieFrom(await setCurrentUserId(new Request(url), input.userId))
+    );
+  }
+  if (input.country) {
+    headers.set(
+      "Cookie",
+      cookieFrom(
+        await setDevCountry(new Request(url, { headers }), input.country)
+      )
+    );
+  }
+
+  const request = input.form
+    ? new Request(url, {
+        method: "POST",
+        headers,
+        body: new URLSearchParams(input.form),
+      })
+    : new Request(url, { headers });
+
+  return {
+    request,
+    url,
+    pattern: input.pattern,
+    params: input.params,
+    context: new RouterContextProvider(),
+  };
+}
+
+/**
+ * The status and body of a response that a loader or an action throws or
+ * returns, whether it came from `data()` or `redirect()`.
+ */
+export async function responseOf(result: Promise<unknown>) {
+  const value: unknown = await result.catch((thrown: unknown) => thrown);
+
+  if (value instanceof Response) {
+    return { status: value.status, location: value.headers.get("Location") };
+  }
+  if (value instanceof Error) throw value;
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "init" in value &&
+    "data" in value
+  ) {
+    const init = value.init as ResponseInit | null;
+    return { status: init?.status ?? 200, body: value.data };
+  }
+  return { status: 200, body: value };
+}

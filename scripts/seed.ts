@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { desc, eq, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -11,6 +11,7 @@ import {
   CourseStatus,
   LessonProgressStatus,
   QuestionType,
+  RefundRequestStatus,
   TeamMemberRole,
 } from "../app/db/schema";
 
@@ -77,6 +78,7 @@ async function seed() {
     DROP TABLE IF EXISTS team_members;
     DROP TABLE IF EXISTS teams;
     DROP TABLE IF EXISTS refunds;
+    DROP TABLE IF EXISTS refund_requests;
     DROP TABLE IF EXISTS purchases;
     DROP TABLE IF EXISTS enrollments;
     DROP TABLE IF EXISTS lessons;
@@ -2735,6 +2737,60 @@ This course is still in draft while the cluster examples are rewritten against t
   }
 
   console.log(`Created ${watchEventRows.length} video watch events.`);
+
+  // ─── Refund Requests ───
+  //
+  // Attached to purchases that already exist, so the sales figures above do not
+  // move. No request is Approved: approving also ends access, and the review
+  // screen (/admin/refunds) is the place to see that happen.
+
+  function latestPurchaseBy(email: string) {
+    const purchase = db
+      .select({ id: schema.purchases.id })
+      .from(schema.purchases)
+      .innerJoin(schema.users, eq(schema.users.id, schema.purchases.userId))
+      .where(eq(schema.users.email, email))
+      .orderBy(desc(schema.purchases.id))
+      .get();
+    if (!purchase) throw new Error(`${email} has not bought anything.`);
+    return purchase.id;
+  }
+
+  db.insert(schema.refundRequests)
+    .values([
+      {
+        purchaseId: latestPurchaseBy("isla.fernandes@student.dev"),
+        reason:
+          "I already knew most of this from work, so the course is too basic for me.",
+        requestedAt: hoursAgo(40),
+      },
+      {
+        // A Team Licence with every Seat still Unclaimed.
+        purchaseId: latestPurchaseBy("marta.novak@student.dev"),
+        reason: "Our team moved to another project and nobody needs the seats.",
+        requestedAt: hoursAgo(30),
+      },
+      {
+        purchaseId: latestPurchaseBy("mia.lindqvist@student.dev"),
+        reason: "I bought this by accident and have not started it.",
+        requestedAt: hoursAgo(5),
+      },
+      {
+        purchaseId: latestPurchaseBy("noah.blackwood@student.dev"),
+        reason: "I do not have time for this course any more.",
+        requestedAt: hoursAgo(72),
+        status: RefundRequestStatus.Declined,
+        decidedAt: hoursAgo(48),
+        decidedByUserId: admin.id,
+        declineReason:
+          "You have worked through a large part of the course, so we cannot refund it.",
+      },
+    ])
+    .run();
+
+  console.log(
+    `Created ${countRows(schema.refundRequests)} refund requests (${countRows(schema.refundRequests, eq(schema.refundRequests.status, RefundRequestStatus.Open))} open).`
+  );
 
   // ─── Summary ───
 
