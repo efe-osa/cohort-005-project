@@ -1,5 +1,5 @@
 import { data } from "react-router";
-import { eq, and } from "drizzle-orm";
+import { eq, and, notInArray } from "drizzle-orm";
 import { db } from "~/db";
 import {
   UserRole,
@@ -7,6 +7,8 @@ import {
   courses,
   enrollments,
   purchases,
+  refundRequests,
+  RefundRequestStatus,
 } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
@@ -34,11 +36,24 @@ function isUserEnrolled(userId: number, courseId: number) {
   return !!findEnrollment(userId, courseId);
 }
 
+// A refunded purchase gives no access, so someone who bought the course again
+// is held to the country of the new purchase, not the old one.
 function findPurchase(userId: number, courseId: number) {
+  const refunded = db
+    .select({ id: refundRequests.purchaseId })
+    .from(refundRequests)
+    .where(eq(refundRequests.status, RefundRequestStatus.Approved));
+
   return db
     .select()
     .from(purchases)
-    .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
+    .where(
+      and(
+        eq(purchases.userId, userId),
+        eq(purchases.courseId, courseId),
+        notInArray(purchases.id, refunded)
+      )
+    )
     .get();
 }
 
@@ -199,4 +214,18 @@ export async function requireInstructorOrAdmin(request: Request) {
   }
 
   return { userId, user, isAdmin: user.role === UserRole.Admin };
+}
+
+/**
+ * Throws 401 when signed out, 403 unless the user is a Platform Admin. Use in
+ * the action as well as the loader — loader guards don't protect actions.
+ */
+export async function requirePlatformAdmin(request: Request): Promise<number> {
+  const userId = await requireUserId(request);
+
+  if (getUserById(userId)?.role !== UserRole.Admin) {
+    throw data("Only Platform Admins can access this page.", { status: 403 });
+  }
+
+  return userId;
 }
