@@ -3,8 +3,8 @@ import { z } from "zod";
 import type { Route } from "./+types/courses.$slug.refund";
 import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
-import { courses, refundRequests, users } from "~/db/schema";
-import { eq } from "drizzle-orm";
+import { courses, purchases, refundRequests, users } from "~/db/schema";
+import { and, eq } from "drizzle-orm";
 import { getRefundEligibility, sendEmail } from "~/lib/refunds.server";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { formatPrice } from "~/lib/utils";
@@ -14,6 +14,10 @@ const refundParamsSchema = z.object({
 });
 
 const refundActionSchema = z.object({
+  purchaseId: z.coerce
+    .number({ invalid_type_error: "Choose which purchase you want refunded." })
+    .int()
+    .positive(),
   reason: z
     .string()
     .trim()
@@ -23,6 +27,24 @@ const refundActionSchema = z.object({
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
+}
+
+function getBuyersPurchase(
+  purchaseId: number,
+  buyerId: number,
+  courseId: number
+) {
+  return db
+    .select()
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.id, purchaseId),
+        eq(purchases.userId, buyerId),
+        eq(purchases.courseId, courseId)
+      )
+    )
+    .get();
 }
 
 export async function action({ params, request }: Route.ActionArgs) {
@@ -56,15 +78,23 @@ export async function action({ params, request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
+  const purchase = getBuyersPurchase(
+    parsed.data.purchaseId,
+    currentUserId,
+    course.id
+  );
+
+  if (!purchase) {
+    throw data("Purchase not found", { status: 404 });
+  }
+
   // Nothing may be awaited between this check and the insert, or a double
   // submit could make two Open requests.
-  const eligibility = getRefundEligibility(currentUserId, course.id);
+  const eligibility = getRefundEligibility(purchase);
 
   if (!eligibility.eligible) {
     throw data(eligibility.message, { status: eligibility.status });
   }
-
-  const { purchase } = eligibility;
 
   db.insert(refundRequests)
     .values({ purchaseId: purchase.id, reason: parsed.data.reason })

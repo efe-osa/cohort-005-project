@@ -124,22 +124,10 @@ export const USAGE_LIMITS = {
   watchedSeconds: 2 * 60 * 60,
 };
 
-export type RefundEligibility =
-  | {
-      eligible: true;
-      purchase: typeof purchases.$inferSelect;
-      lastDayInWindow: string;
-    }
-  | { eligible: false; status: 403 | 409; message: string };
+type Purchase = typeof purchases.$inferSelect;
 
-function getLatestPurchase(userId: number, courseId: number) {
-  return db
-    .select()
-    .from(purchases)
-    .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
-    .orderBy(desc(purchases.createdAt))
-    .get();
-}
+export type RefundEligibility =
+  { eligible: true } | { eligible: false; status: 403 | 409; message: string };
 
 function hasOpenRequest(purchaseId: number) {
   const open = db
@@ -188,22 +176,17 @@ function lastDayOfWindow(purchasedAt: string): string {
 }
 
 /**
- * Whether the user can make a Refund Request for their latest purchase of the
- * course now, and if not, why. The course page and the refund action both ask
- * here, so what is offered is what is accepted.
+ * Whether the Buyer can make a Refund Request for this purchase now, and if
+ * not, why. The course page and the refund action both ask here, so what is
+ * offered is what is accepted.
  */
-export function getRefundEligibility(
-  userId: number,
-  courseId: number
-): RefundEligibility {
+export function getRefundEligibility(purchase: Purchase): RefundEligibility {
+  const { userId, courseId } = purchase;
   const refuse = (message: string, status: 403 | 409 = 403) => ({
     eligible: false as const,
     status,
     message,
   });
-
-  const purchase = getLatestPurchase(userId, courseId);
-  if (!purchase) return refuse("You have not bought this course.");
 
   if (hasOpenRequest(purchase.id)) {
     return refuse(
@@ -212,6 +195,7 @@ export function getRefundEligibility(
     );
   }
 
+  // One refund per course, whichever of its purchases was refunded.
   if (hasApprovedRequestForCourse(userId, courseId)) {
     return refuse(
       "You have already had a refund for this course, so it cannot be refunded again."
@@ -222,8 +206,7 @@ export function getRefundEligibility(
     return refuse("A claimed team seat cannot be refunded.");
   }
 
-  const lastDayInWindow = lastDayOfWindow(purchase.createdAt);
-  if (calendarDay(new Date()) > lastDayInWindow) {
+  if (calendarDay(new Date()) > lastDayOfWindow(purchase.createdAt)) {
     return refuse(`The ${REFUND_WINDOW_DAYS}-day refund window has closed.`);
   }
 
@@ -242,7 +225,27 @@ export function getRefundEligibility(
     );
   }
 
-  return { eligible: true, purchase, lastDayInWindow };
+  return { eligible: true };
+}
+
+/**
+ * The purchases of the course that the Buyer can make a Refund Request for now,
+ * newest first. A purchase with no Seats is one they made for themselves.
+ */
+export function listRefundablePurchases(userId: number, courseId: number) {
+  return db
+    .select()
+    .from(purchases)
+    .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
+    .orderBy(desc(purchases.createdAt), desc(purchases.id))
+    .all()
+    .filter((purchase) => getRefundEligibility(purchase).eligible)
+    .map((purchase) => ({
+      id: purchase.id,
+      totalSeats: getSeatCounts(purchase.id).totalSeats,
+      amount: purchase.amountPaid,
+      purchasedAt: purchase.createdAt,
+    }));
 }
 
 // ─── Review ───

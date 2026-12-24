@@ -17,7 +17,7 @@ import {
   LessonProgressStatus,
 } from "~/db/schema";
 import { eq, and, or, sql, inArray } from "drizzle-orm";
-import { getRefundEligibility } from "~/lib/refunds.server";
+import { listRefundablePurchases } from "~/lib/refunds.server";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -52,6 +52,8 @@ import {
 import { parseFormData } from "~/lib/validation";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
+
+type RefundablePurchase = ReturnType<typeof listRefundablePurchases>[number];
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -394,19 +396,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   let progress = 0;
   let lessonProgressMap: Record<number, string> = {};
   let nextLessonId: number | null = null;
-  let refundEligibility: { amount: number; lastDayInWindow: string } | null = null;
+  let refundablePurchases: RefundablePurchase[] = [];
 
   if (currentUserId) {
     enrolled = isUserEnrolled(currentUserId, course.id);
 
     if (enrolled) {
-      const eligibility = getRefundEligibility(currentUserId, course.id);
-      if (eligibility.eligible) {
-        refundEligibility = {
-          amount: eligibility.purchase.amountPaid,
-          lastDayInWindow: eligibility.lastDayInWindow,
-        };
-      }
+      refundablePurchases = listRefundablePurchases(currentUserId, course.id);
 
       progress = calculateProgress(currentUserId, course.id, false);
 
@@ -450,7 +446,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     tierInfo,
     ratingSummary,
     userRating,
-    refundEligibility,
+    refundablePurchases,
   };
 }
 
@@ -551,7 +547,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
     tierInfo,
     ratingSummary,
     userRating,
-    refundEligibility,
+    refundablePurchases,
   } = loaderData;
   const isInstructor = currentUserId === course.instructorId;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -787,10 +783,10 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                     </Button>
                   </Link>
                   <RateCourse userRating={userRating} />
-                  {refundEligibility && (
+                  {refundablePurchases.length > 0 && (
                     <RequestRefund
                       slug={course.slug}
-                      amount={refundEligibility.amount}
+                      purchases={refundablePurchases}
                     />
                   )}
                 </>
@@ -864,9 +860,28 @@ function RateCourse({ userRating }: { userRating: number | null }) {
   );
 }
 
-function RequestRefund({ slug, amount }: { slug: string; amount: number }) {
+function describePurchase(purchase: RefundablePurchase) {
+  if (purchase.totalSeats === 0) return "Your own purchase";
+  return `Team Licence, ${purchase.totalSeats} ${
+    purchase.totalSeats === 1 ? "Seat" : "Seats"
+  }`;
+}
+
+function RequestRefund({
+  slug,
+  purchases,
+}: {
+  slug: string;
+  purchases: RefundablePurchase[];
+}) {
   const fetcher = useFetcher<{ errors?: Record<string, string> }>();
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [chosenId, setChosenId] = useState<number | null>(null);
+  // With several purchases the Buyer has to say which one they mean.
+  const chosen =
+    purchases.length === 1
+      ? purchases[0]
+      : purchases.find((purchase) => purchase.id === chosenId);
   const isSubmitting = fetcher.state !== "idle";
 
   useEffect(() => {
@@ -896,13 +911,44 @@ function RequestRefund({ slug, amount }: { slug: string; amount: number }) {
       <p className="mb-2 text-sm font-medium">Request refund</p>
       <p className="mb-3 text-xs text-muted-foreground">
         If our team approves your refund request, we will send{" "}
-        {formatPrice(amount)} back to the card you paid with.
+        {chosen ? formatPrice(chosen.amount) : "the amount you paid"} back to
+        the card you paid with.
       </p>
       <fetcher.Form
         method="post"
         action={`/courses/${slug}/refund`}
         className="space-y-2"
       >
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-xs font-medium">
+            {purchases.length === 1
+              ? "The purchase to refund"
+              : "Which purchase do you want refunded?"}
+          </legend>
+          {purchases.map((purchase) => (
+            <label
+              key={purchase.id}
+              className="flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm has-checked:border-primary"
+            >
+              <input
+                type="radio"
+                name="purchaseId"
+                value={purchase.id}
+                required
+                checked={chosen?.id === purchase.id}
+                onChange={() => setChosenId(purchase.id)}
+                className="mt-1 accent-primary"
+              />
+              <span>
+                {describePurchase(purchase)}
+                <span className="block text-xs text-muted-foreground">
+                  {formatPrice(purchase.amount)} · bought{" "}
+                  {new Date(purchase.purchasedAt).toLocaleDateString()}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <Textarea
           name="reason"
           rows={3}

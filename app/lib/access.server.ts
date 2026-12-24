@@ -1,9 +1,10 @@
 import { data } from "react-router";
-import { eq, and, notInArray } from "drizzle-orm";
+import { eq, and, desc, notInArray } from "drizzle-orm";
 import { db } from "~/db";
 import {
   UserRole,
   users,
+  coupons,
   courses,
   enrollments,
   purchases,
@@ -36,15 +37,27 @@ function isUserEnrolled(userId: number, courseId: number) {
   return !!findEnrollment(userId, courseId);
 }
 
-// A refunded purchase gives no access, so someone who bought the course again
-// is held to the country of the new purchase, not the old one.
+function isTeamLicence(purchaseId: number) {
+  const seat = db
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(eq(coupons.purchaseId, purchaseId))
+    .get();
+
+  return seat !== undefined;
+}
+
+// The purchase whose country the user is held to. A refunded purchase gives no
+// access, so someone who bought the course again is held to the new purchase.
+// Nor does buying a Team Licence, so that only counts when it is all they have:
+// a Team Admin who claimed one of their own Seats.
 function findPurchase(userId: number, courseId: number) {
   const refunded = db
     .select({ id: refundRequests.purchaseId })
     .from(refundRequests)
     .where(eq(refundRequests.status, RefundRequestStatus.Approved));
 
-  return db
+  const newestFirst = db
     .select()
     .from(purchases)
     .where(
@@ -54,7 +67,13 @@ function findPurchase(userId: number, courseId: number) {
         notInArray(purchases.id, refunded)
       )
     )
-    .get();
+    .orderBy(desc(purchases.createdAt), desc(purchases.id))
+    .all();
+
+  return (
+    newestFirst.find((purchase) => !isTeamLicence(purchase.id)) ??
+    newestFirst[0]
+  );
 }
 
 // ─── Access Resolution ───
