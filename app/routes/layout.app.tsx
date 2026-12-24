@@ -2,6 +2,11 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
+import {
+  FeedPrototypeProvider,
+  PrototypeSwitcher,
+  VariantCColumn,
+} from "~/components/prototype-notification-feed";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -228,12 +233,14 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   } = loaderData;
 
   return (
+    <FeedPrototypeProvider userId={currentUser?.id ?? 0}>
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
       />
+      {currentUser && <VariantCColumn />}
       <main className="flex-1 overflow-y-auto">
         <Outlet />
       </main>
@@ -245,6 +252,8 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         countries={countries}
       />
       <Toaster position="bottom-right" richColors closeButton />
+      <PrototypeSwitcher userId={currentUser?.id ?? 0} />
     </div>
+    </FeedPrototypeProvider>
   );
 }
