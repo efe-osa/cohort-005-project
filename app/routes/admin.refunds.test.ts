@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { asc, eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -82,28 +83,50 @@ async function buy(userId: number, country = "US") {
   );
 }
 
-async function buyTeamLicence(userId: number, quantity: number) {
+async function buyTeamLicence(
+  userId: number,
+  quantity: number,
+  country = "US"
+) {
   return responseOf(
     purchaseRoute.action(
       await routeArgs({
         pattern: "/courses/:slug/purchase",
         params: { slug },
         userId,
-        country: "US",
+        country,
         form: { intent: "confirm-team-purchase", quantity: String(quantity) },
       })
     )
   );
 }
 
-async function requestRefund(userId: number, reason = REASON) {
+/** The user's purchases of the course, oldest first. */
+function purchaseIds(userId: number) {
+  return testDb
+    .select({ id: schema.purchases.id })
+    .from(schema.purchases)
+    .where(eq(schema.purchases.userId, userId))
+    .orderBy(asc(schema.purchases.id))
+    .all()
+    .map((purchase) => purchase.id);
+}
+
+/** Asks for a refund of the given purchase, or of their newest one. */
+async function requestRefund(
+  userId: number,
+  purchaseId: number | undefined = purchaseIds(userId).at(-1)
+) {
   return responseOf(
     refundRoute.action(
       await routeArgs({
         pattern: "/courses/:slug/refund",
         params: { slug },
         userId,
-        form: { reason },
+        form: {
+          reason: REASON,
+          ...(purchaseId !== undefined && { purchaseId: String(purchaseId) }),
+        },
       })
     )
   );
@@ -442,7 +465,7 @@ describe("approving a purchase the Buyer made for themselves", () => {
     // Not for the refunded purchase, nor for a new one, nor for a Team Licence.
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
     await buy(base.user.id);
-    expect((await coursePage(base.user.id)).refundEligibility).toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
     vi.setSystemTime(new Date("2026-06-03T12:00:00Z"));
     await buyTeamLicence(base.user.id, 2);
@@ -579,9 +602,9 @@ describe("Refund Eligibility", () => {
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 409 });
     await decline((await openRequest()).id);
 
-    expect((await coursePage(base.user.id)).refundEligibility).toMatchObject({
-      amount: 5000,
-    });
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { amount: 5000 },
+    ]);
     expect(await requestRefund(base.user.id)).toMatchObject({
       location: "/settings",
     });
@@ -590,31 +613,184 @@ describe("Refund Eligibility", () => {
   it("offers and accepts a request only under half the lessons", async () => {
     await buy(base.user.id);
     completeLessons(base.user.id, 1);
-    expect((await coursePage(base.user.id)).refundEligibility).not.toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toHaveLength(
+      1
+    );
 
     testDb.delete(schema.lessonProgress).run();
     completeLessons(base.user.id, 2);
-    expect((await coursePage(base.user.id)).refundEligibility).toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
   });
 
   it("offers and accepts a request only under two hours watched", async () => {
     await buy(base.user.id);
     watch(base.user.id, lessonIds[0], 7199);
-    expect((await coursePage(base.user.id)).refundEligibility).not.toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toHaveLength(
+      1
+    );
 
     watch(base.user.id, lessonIds[1], 1);
-    expect((await coursePage(base.user.id)).refundEligibility).toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
   });
 
   it("offers and accepts a request only inside the Refund Window", async () => {
     await buy(base.user.id);
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
-    expect((await coursePage(base.user.id)).refundEligibility).not.toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toHaveLength(
+      1
+    );
 
     vi.setSystemTime(new Date("2026-06-16T12:00:00Z"));
-    expect((await coursePage(base.user.id)).refundEligibility).toBeNull();
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
+  });
+});
+
+describe("a Buyer with a purchase for themselves and a Team Licence", () => {
+  let own: number;
+  let teamLicence: number;
+
+  beforeEach(async () => {
+    await buy(base.user.id);
+    vi.setSystemTime(new Date("2026-06-10T12:00:00Z"));
+    await buyTeamLicence(base.user.id, 5);
+    [own, teamLicence] = purchaseIds(base.user.id);
+  });
+
+  it("is offered both, told apart by what they bought", async () => {
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([
+      {
+        id: teamLicence,
+        totalSeats: 5,
+        amount: 25000,
+        purchasedAt: "2026-06-10T12:00:00.000Z",
+      },
+      {
+        id: own,
+        totalSeats: 0,
+        amount: 5000,
+        purchasedAt: "2026-06-01T12:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("gets a Refund Request for the purchase they chose, not the latest", async () => {
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      location: "/settings",
+    });
+
+    expect(await openRequest()).toMatchObject({
+      purchaseId: own,
+      amountPaid: 5000,
+      usage: { kind: "personal" },
+    });
+    expect(lastEmail()).toContain("$50.00, the amount you paid");
+  });
+
+  it("can still ask about their own purchase once a Seat is Claimed", async () => {
+    const [code] = await seatCodes(base.user.id);
+    await redeem(code, addUser("Mia"));
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { id: own },
+    ]);
+    expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+      status: 403,
+    });
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      location: "/settings",
+    });
+  });
+
+  it("can have an Open request for each", async () => {
+    await requestRefund(base.user.id, teamLicence);
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { id: own },
+    ]);
+    expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+      status: 409,
+    });
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      location: "/settings",
+    });
+  });
+
+  it("is held to the Refund Window of the purchase they chose", async () => {
+    vi.setSystemTime(new Date("2026-06-16T12:00:00Z"));
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { id: teamLicence },
+    ]);
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      status: 403,
+    });
+    expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+      location: "/settings",
+    });
+  });
+});
+
+describe("choosing a purchase to refund", () => {
+  it("is required", async () => {
+    // Someone who bought nothing has no newest purchase to send.
+    expect(await requestRefund(base.user.id)).toMatchObject({ status: 400 });
+    expect((await review(adminId)).open).toEqual([]);
+  });
+
+  it("only reaches the Buyer's own purchases of that course", async () => {
+    const mia = addUser("Mia");
+    await buy(mia);
+    const [hers] = purchaseIds(mia);
+    const otherCourse = testDb
+      .insert(schema.courses)
+      .values({
+        title: "Other Course",
+        slug: "other-course",
+        description: "Another course",
+        salesCopy: "Sales copy.",
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: schema.CourseStatus.Published,
+      })
+      .returning()
+      .get();
+    const elsewhere = testDb
+      .insert(schema.purchases)
+      .values({
+        userId: base.user.id,
+        courseId: otherCourse.id,
+        amountPaid: 5000,
+      })
+      .returning()
+      .get();
+
+    for (const id of [hers, elsewhere.id, 9999]) {
+      expect(await requestRefund(base.user.id, id)).toMatchObject({
+        status: 404,
+      });
+    }
+    expect((await review(adminId)).open).toEqual([]);
+  });
+});
+
+describe("the country a Learner is held to", () => {
+  it("is where they bought their own purchase, not a Team Licence", async () => {
+    // The Team Licence comes first, so it is the first one a lookup finds.
+    await buyTeamLicence(base.user.id, 2, "IN");
+    await buy(base.user.id, "US");
+
+    expect(await canViewContent(base.user.id, "US")).toBe(true);
+  });
+
+  it("still applies when a later Team Licence was bought at full price", async () => {
+    await buy(base.user.id, "IN");
+    vi.setSystemTime(new Date("2026-06-02T12:00:00Z"));
+    await buyTeamLicence(base.user.id, 2, "US");
+
+    expect(await canViewContent(base.user.id, "IN")).toBe(true);
+    expect(await canViewContent(base.user.id, "US")).toBe(false);
   });
 });
