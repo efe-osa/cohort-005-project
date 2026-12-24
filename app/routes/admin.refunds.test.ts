@@ -456,20 +456,38 @@ describe("approving a purchase the Buyer made for themselves", () => {
     expect(await canViewContent(base.user.id, "US")).toBe(true);
   });
 
-  it("never lets them ask for a refund of that course again", async () => {
+  it("never lets them ask for a refund of their own purchase of that course again", async () => {
     await buy(base.user.id);
     await requestRefund(base.user.id);
     await approve((await openRequest()).id);
     vi.setSystemTime(new Date("2026-06-02T12:00:00Z"));
 
-    // Not for the refunded purchase, nor for a new one, nor for a Team Licence.
+    // Not for the refunded purchase, nor for a new one.
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
     await buy(base.user.id);
     expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
     expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
-    vi.setSystemTime(new Date("2026-06-03T12:00:00Z"));
+  });
+
+  it("still lets them ask for a refund of each of their Team Licences", async () => {
+    await buy(base.user.id);
     await buyTeamLicence(base.user.id, 2);
-    expect(await requestRefund(base.user.id)).toMatchObject({ status: 403 });
+    await buyTeamLicence(base.user.id, 3);
+    const [own, first, second] = purchaseIds(base.user.id);
+    await requestRefund(base.user.id, own);
+    await approve((await openRequest()).id);
+
+    expect(
+      (await coursePage(base.user.id)).refundablePurchases.map(({ id }) => id)
+    ).toEqual([second, first]);
+    for (const teamLicence of [first, second]) {
+      expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+        location: "/settings",
+      });
+      expect(await approve((await openRequest()).id)).toMatchObject({
+        status: 200,
+      });
+    }
   });
 });
 
@@ -507,6 +525,25 @@ describe("approving a Team Licence", () => {
     }
     expect(await canViewContent(newcomer)).toBe(false);
     expect(await seatCodes(base.user.id)).toEqual([]);
+  });
+
+  it("rules out only that Team Licence from being refunded again", async () => {
+    await buy(base.user.id);
+    await buyTeamLicence(base.user.id, 2);
+    await buyTeamLicence(base.user.id, 3);
+    const [own, refunded, other] = purchaseIds(base.user.id);
+    await requestRefund(base.user.id, refunded);
+    await approve((await openRequest()).id);
+
+    expect(await requestRefund(base.user.id, refunded)).toMatchObject({
+      status: 403,
+    });
+    expect(
+      (await coursePage(base.user.id)).refundablePurchases.map(({ id }) => id)
+    ).toEqual([other, own]);
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      location: "/settings",
+    });
   });
 
   it("leaves the Seats of the Buyer's other Team Licences alone", async () => {
@@ -730,6 +767,32 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
     expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
       location: "/settings",
     });
+  });
+});
+
+describe("a Team Admin who is not enrolled in the course", () => {
+  it("is offered a refund of their Team Licence, and can ask for it", async () => {
+    await buyTeamLicence(base.user.id, 3);
+
+    const page = await coursePage(base.user.id);
+    expect(page.enrolled).toBe(false);
+    expect(page.refundablePurchases).toMatchObject([
+      { totalSeats: 3, amount: 15000 },
+    ]);
+
+    const [offered] = page.refundablePurchases;
+    expect(await requestRefund(base.user.id, offered.id)).toMatchObject({
+      location: "/settings",
+    });
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
+  });
+
+  it("is not offered one once a Seat is Claimed", async () => {
+    await buyTeamLicence(base.user.id, 3);
+    const [code] = await seatCodes(base.user.id);
+    await redeem(code, addUser("Mia"));
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
   });
 });
 

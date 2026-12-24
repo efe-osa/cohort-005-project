@@ -401,9 +401,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (currentUserId) {
     enrolled = isUserEnrolled(currentUserId, course.id);
 
-    if (enrolled) {
-      refundablePurchases = listRefundablePurchases(currentUserId, course.id);
+    // Buying a Team Licence enrols nobody, so a Buyer may not be enrolled.
+    refundablePurchases = listRefundablePurchases(currentUserId, course.id);
 
+    if (enrolled) {
       progress = calculateProgress(currentUserId, course.id, false);
 
       const progressRecords = getLessonProgressForCourse(
@@ -783,15 +784,15 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                     </Button>
                   </Link>
                   <RateCourse userRating={userRating} />
-                  {refundablePurchases.length > 0 && (
-                    <RequestRefund
-                      slug={course.slug}
-                      purchases={refundablePurchases}
-                    />
-                  )}
                 </>
               ) : (
                 enrollButton
+              )}
+              {refundablePurchases.length > 0 && (
+                <RequestRefund
+                  slug={course.slug}
+                  purchases={refundablePurchases}
+                />
               )}
               <div className="space-y-2 pt-2 text-sm text-muted-foreground">
                 <div className="flex items-center gap-2">
