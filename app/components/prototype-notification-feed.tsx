@@ -3,10 +3,11 @@
 // Question (wayfinder ticket #10): what does the in-app Notification feed look
 // like, and how does it behave inside Cadence's existing layout?
 //
-// Three variants on every page of the app layout, switchable via `?variant=`:
+// Variants on every page of the app layout, switchable via `?variant=`:
 //   A  Bell + popover   flat list, opening the feed marks everything seen
 //   B  Full page        nav item, tabs by area, seen one at a time by opening it
 //   C  Docked column    unseen only, grouped by area, stays open as you navigate
+//   D  CHOSEN           A's bell and popover, with B's rule for "seen"
 //
 // All data is made up and lives in memory. Nothing is saved.
 import { Popover } from "radix-ui";
@@ -273,6 +274,7 @@ const variants = {
   A: "Bell + popover",
   B: "Full page",
   C: "Docked column",
+  D: "Chosen: A + B's seen",
 } as const;
 type VariantKey = keyof typeof variants;
 const variantKeys = Object.keys(variants) as VariantKey[];
@@ -346,17 +348,18 @@ const countLabel = (n: number) => (n > 99 ? "99+" : String(n));
 /* -------------------------------------------------- A: bell and popover */
 
 export function VariantABell() {
-  const { variant, items, unseen, markAllSeen } = useFeed();
+  const { variant, items, unseen, markSeen, markAllSeen } = useFeed();
+  const chosen = variant === "D";
   const [open, setOpen] = useState(false);
   // Remember what was new when it opened, so the dots survive until it closes.
   const [fresh, setFresh] = useState<Set<number>>(new Set());
-  if (variant !== "A") return null;
+  if (variant !== "A" && !chosen) return null;
 
   return (
     <Popover.Root
       open={open}
       onOpenChange={(next) => {
-        if (next) {
+        if (next && !chosen) {
           setFresh(new Set(items.filter((i) => !i.seen).map((i) => i.id)));
           markAllSeen();
         }
@@ -382,7 +385,14 @@ export function VariantABell() {
           collisionPadding={12}
           className="z-40 flex max-h-[min(36rem,80vh)] w-96 flex-col rounded-lg border bg-popover text-popover-foreground shadow-lg"
         >
-          <div className="border-b px-4 py-3 text-sm font-semibold">Notifications</div>
+          <div className="flex items-center justify-between border-b px-4 py-3 text-sm font-semibold">
+            Notifications
+            {chosen && unseen > 0 && (
+              <button onClick={markAllSeen} className="text-xs font-medium text-muted-foreground hover:text-foreground">
+                Mark all as seen
+              </button>
+            )}
+          </div>
           {items.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-muted-foreground">
               Nothing yet. We&apos;ll let you know here when something happens.
@@ -391,13 +401,16 @@ export function VariantABell() {
             <ul className="overflow-y-auto">
               {items.map((item) => {
                 const Icon = kinds[item.kind].icon;
-                const isFresh = fresh.has(item.id) || !item.seen;
+                const isFresh = (!chosen && fresh.has(item.id)) || !item.seen;
                 return (
-                  <li key={item.id}>
+                  <li key={item.id} className="relative">
                     <Link
                       to={item.to}
-                      onClick={() => setOpen(false)}
-                      className="flex gap-3 px-4 py-3 text-sm hover:bg-accent"
+                      onClick={() => {
+                        if (chosen) markSeen(item.id);
+                        setOpen(false);
+                      }}
+                      className={cn("flex gap-3 px-4 py-3 text-sm hover:bg-accent", chosen && "pr-12")}
                     >
                       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span className={cn("flex-1 [&_b]:font-medium", !isFresh && "text-muted-foreground")}>
@@ -408,6 +421,16 @@ export function VariantABell() {
                       </span>
                       {isFresh && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600" />}
                     </Link>
+                    {chosen && !item.seen && (
+                      <button
+                        onClick={() => markSeen(item.id)}
+                        aria-label="Mark as seen"
+                        title="Mark as seen"
+                        className="absolute right-3 top-2.5 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Check className="size-4" />
+                      </button>
+                    )}
                   </li>
                 );
               })}
