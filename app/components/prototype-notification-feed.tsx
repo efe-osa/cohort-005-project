@@ -7,7 +7,8 @@
 //   A  Bell + popover   flat list, opening the feed marks everything seen
 //   B  Full page        nav item, tabs by area, seen one at a time by opening it
 //   C  Docked column    unseen only, grouped by area, stays open as you navigate
-//   D  CHOSEN           A's bell and popover, with B's rule for "seen"
+//   D  CHOSEN           A's bell and popover, with B's rule for "seen", B's
+//                       tabs, and a "More" button that opens B's full page
 //
 // All data is made up and lives in memory. Nothing is saved.
 import { Popover } from "radix-ui";
@@ -274,7 +275,7 @@ const variants = {
   A: "Bell + popover",
   B: "Full page",
   C: "Docked column",
-  D: "Chosen: A + B's seen",
+  D: "Chosen: popover + page",
 } as const;
 type VariantKey = keyof typeof variants;
 const variantKeys = Object.keys(variants) as VariantKey[];
@@ -297,10 +298,14 @@ function useFeedState(userId: number) {
   const [volume, setVolumeState] = useState<Volume>("normal");
   const [items, setItems] = useState(() => buildFeed(userId, "normal"));
   const [docked, setDocked] = useState(true);
+  const [tab, setTab] = useState<Area | "All">("All");
   const nextId = useRef(1000);
 
   // Switching user in the DevUI panel gives you that person's feed.
-  useEffect(() => setItems(buildFeed(userId, volume)), [userId]);
+  useEffect(() => {
+    setItems(buildFeed(userId, volume));
+    setTab("All");
+  }, [userId]);
 
   // Keep ?variant= in the URL as you click around the app.
   useEffect(() => {
@@ -314,7 +319,7 @@ function useFeedState(userId: number) {
     variant,
     setVariant(next: VariantKey) {
       setVariantState(next);
-      if (next !== "B" && location.pathname === "/notifications") navigate(`/courses?variant=${next}`);
+      if (next !== "B" && next !== "D" && location.pathname === "/notifications") navigate(`/courses?variant=${next}`);
     },
     volume,
     setVolume(next: Volume) {
@@ -323,11 +328,17 @@ function useFeedState(userId: number) {
     },
     docked,
     setDocked,
+    tab,
+    setTab,
     items,
     unseen: items.filter((i) => !i.seen).length,
     markSeen: (id: number) =>
       setItems((all) => all.map((i) => (i.id === id ? { ...i, seen: true } : i))),
-    markAllSeen: () => setItems((all) => all.map((i) => ({ ...i, seen: true }))),
+    // In a tab, "Mark all as seen" covers that tab only.
+    markAllSeen: (area: Area | "All" = "All") =>
+      setItems((all) =>
+        all.map((i) => (area === "All" || kinds[i.kind].area === area ? { ...i, seen: true } : i))
+      ),
     arrive() {
       const [kind, text, to] = (seeds[userId] ?? seeds[5])[0];
       setItems((all) => [
@@ -345,11 +356,56 @@ export function FeedPrototypeProvider({ userId, children }: { userId: number; ch
 
 const countLabel = (n: number) => (n > 99 ? "99+" : String(n));
 
+/** Only for someone whose Notifications span several areas. Account shows under All. */
+function useTabs() {
+  const { items, tab, setTab } = useFeed();
+  const areas = areaOrder.filter(
+    (a) => a !== "Account" && items.some((i) => kinds[i.kind].area === a)
+  );
+  const active = tab !== "All" && !areas.includes(tab) ? "All" : tab;
+  const shown = items.filter((i) => active === "All" || kinds[i.kind].area === active);
+  return { areas, active, shown, setTab, unseenShown: shown.filter((i) => !i.seen).length };
+}
+
+function FeedTabs({ compact = false }: { compact?: boolean }) {
+  const { items } = useFeed();
+  const { areas, active, setTab } = useTabs();
+  if (areas.length < 2) return null;
+  return (
+    <div className={cn("flex border-b", compact ? "shrink-0 overflow-x-auto px-2" : "mb-6 gap-1")}>
+      {(["All", ...areas] as const).map((a) => {
+        const n = items.filter((i) => !i.seen && (a === "All" || kinds[i.kind].area === a)).length;
+        return (
+          <button
+            key={a}
+            onClick={() => setTab(a)}
+            aria-pressed={active === a}
+            className={cn(
+              "border-b-2 font-medium",
+              compact ? "px-2 py-2 text-xs" : "-mb-px px-3 py-2 text-sm",
+              active === a
+                ? "border-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {a}
+            {n > 0 && <span className="ml-1 text-xs text-muted-foreground">{n}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const POPOVER_LIMIT = 10;
+
 /* -------------------------------------------------- A: bell and popover */
 
 export function VariantABell() {
   const { variant, items, unseen, markSeen, markAllSeen } = useFeed();
   const chosen = variant === "D";
+  const { shown, active, unseenShown } = useTabs();
+  const rows = chosen ? shown.slice(0, POPOVER_LIMIT) : items;
   const [open, setOpen] = useState(false);
   // Remember what was new when it opened, so the dots survive until it closes.
   const [fresh, setFresh] = useState<Set<number>>(new Set());
@@ -387,19 +443,20 @@ export function VariantABell() {
         >
           <div className="flex items-center justify-between border-b px-4 py-3 text-sm font-semibold">
             Notifications
-            {chosen && unseen > 0 && (
-              <button onClick={markAllSeen} className="text-xs font-medium text-muted-foreground hover:text-foreground">
+            {chosen && unseenShown > 0 && (
+              <button onClick={() => markAllSeen(active)} className="text-xs font-medium text-muted-foreground hover:text-foreground">
                 Mark all as seen
               </button>
             )}
           </div>
+          {chosen && <FeedTabs compact />}
           {items.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-muted-foreground">
               Nothing yet. We&apos;ll let you know here when something happens.
             </div>
           ) : (
             <ul className="overflow-y-auto">
-              {items.map((item) => {
+              {rows.map((item) => {
                 const Icon = kinds[item.kind].icon;
                 const isFresh = (!chosen && fresh.has(item.id)) || !item.seen;
                 return (
@@ -436,6 +493,15 @@ export function VariantABell() {
               })}
             </ul>
           )}
+          {chosen && items.length > 0 && (
+            <Link
+              to="/notifications?variant=D"
+              onClick={() => setOpen(false)}
+              className="border-t py-2.5 text-center text-sm font-medium hover:bg-accent"
+            >
+              More
+            </Link>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -471,11 +537,8 @@ export function VariantBNavItem() {
 }
 
 export function VariantBPage() {
-  const { items, unseen, markSeen, markAllSeen } = useFeed();
-  const [tab, setTab] = useState<Area | "All">("All");
-  const areas = areaOrder.filter((a) => items.some((i) => kinds[i.kind].area === a));
-  const active = tab !== "All" && !areas.includes(tab) ? "All" : tab;
-  const shown = items.filter((i) => active === "All" || kinds[i.kind].area === active);
+  const { unseen, markSeen, markAllSeen } = useFeed();
+  const { areas, active, shown, unseenShown } = useTabs();
   const days = [...new Set(shown.map((i) => dayLabel(i.minutesAgo)))];
 
   return (
@@ -487,37 +550,15 @@ export function VariantBPage() {
             {unseen === 0 ? "You're all caught up." : `${unseen} you haven't opened yet.`}
           </p>
         </div>
-        {unseen > 0 && (
-          <Button variant="outline" size="sm" onClick={markAllSeen}>
+        {unseenShown > 0 && (
+          <Button variant="outline" size="sm" onClick={() => markAllSeen(active)}>
             <CheckCheck className="size-4" />
             Mark all as seen
           </Button>
         )}
       </div>
 
-      {/* Tabs only appear for someone whose Notifications span several areas. */}
-      {areas.length > 1 && (
-        <div className="mb-6 flex gap-1 border-b">
-          {(["All", ...areas] as const).map((a) => {
-            const n = items.filter((i) => !i.seen && (a === "All" || kinds[i.kind].area === a)).length;
-            return (
-              <button
-                key={a}
-                onClick={() => setTab(a)}
-                className={cn(
-                  "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
-                  active === a
-                    ? "border-primary"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {a}
-                {n > 0 && <span className="ml-1.5 text-xs text-muted-foreground">{n}</span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <FeedTabs />
 
       {shown.length === 0 && (
         <Card className="items-center py-16 text-center">
