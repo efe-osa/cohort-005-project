@@ -221,7 +221,11 @@ export function getRefundEligibility(purchase: Purchase): RefundEligibility {
     return refuse(`The ${REFUND_WINDOW_DAYS}-day refund window has closed.`);
   }
 
-  const usage = getCourseUsage(userId, courseId);
+  // A Team Licence is used by claiming its Seats, checked above. The Buyer's own
+  // progress comes from access that the Team Licence did not give them.
+  const usage = getUsage(purchase);
+  if (usage.kind === "team") return { eligible: true };
+
   if (
     usage.totalLessons > 0 &&
     usage.completedLessons / usage.totalLessons >= USAGE_LIMITS.completedShare

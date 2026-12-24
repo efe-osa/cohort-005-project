@@ -741,6 +741,34 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
     });
   });
 
+  it("can ask about an unused Team Licence however much of the course they completed", async () => {
+    completeLessons(base.user.id, 4);
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { id: teamLicence },
+    ]);
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      status: 403,
+    });
+    expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+      location: "/settings",
+    });
+  });
+
+  it("can ask about an unused Team Licence however much of the course they watched", async () => {
+    watch(base.user.id, lessonIds[0], 7200);
+
+    expect((await coursePage(base.user.id)).refundablePurchases).toMatchObject([
+      { id: teamLicence },
+    ]);
+    expect(await requestRefund(base.user.id, own)).toMatchObject({
+      status: 403,
+    });
+    expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
+      location: "/settings",
+    });
+  });
+
   it("can have an Open request for each", async () => {
     await requestRefund(base.user.id, teamLicence);
 
