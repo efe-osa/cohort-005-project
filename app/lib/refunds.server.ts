@@ -144,9 +144,10 @@ function hasOpenRequest(purchaseId: number) {
   return open !== undefined;
 }
 
-function hasApprovedRequestForCourse(userId: number, courseId: number) {
-  const approved = db
-    .select({ id: refundRequests.id })
+/** The Buyer's purchases of the course that have been refunded. */
+function getRefundedPurchases(userId: number, courseId: number) {
+  return db
+    .select({ id: purchases.id })
     .from(refundRequests)
     .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .where(
@@ -156,9 +157,8 @@ function hasApprovedRequestForCourse(userId: number, courseId: number) {
         eq(refundRequests.status, RefundRequestStatus.Approved)
       )
     )
-    .get();
-
-  return approved !== undefined;
+    .all()
+    .map(({ id }) => ({ id, isTeamLicence: getSeatCounts(id).totalSeats > 0 }));
 }
 
 // The window is counted in whole days, not hours — someone who buys at 23:00
@@ -195,14 +195,25 @@ export function getRefundEligibility(purchase: Purchase): RefundEligibility {
     );
   }
 
-  // One refund per course, whichever of its purchases was refunded.
-  if (hasApprovedRequestForCourse(userId, courseId)) {
+  const seats = getSeatCounts(purchase.id);
+  const refunded = getRefundedPurchases(userId, courseId);
+
+  if (refunded.some(({ id }) => id === purchase.id)) {
+    return refuse("This purchase has already been refunded.");
+  }
+
+  // Someone who buys the course for themselves again after a refund cannot have
+  // another. Team Licences are each judged on their own.
+  if (
+    seats.totalSeats === 0 &&
+    refunded.some(({ isTeamLicence }) => !isTeamLicence)
+  ) {
     return refuse(
       "You have already had a refund for this course, so it cannot be refunded again."
     );
   }
 
-  if (getSeatCounts(purchase.id).claimedSeats > 0) {
+  if (seats.claimedSeats > 0) {
     return refuse("A claimed team seat cannot be refunded.");
   }
 

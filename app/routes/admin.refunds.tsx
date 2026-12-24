@@ -281,12 +281,18 @@ function OpenRequestCard({
 
 function approvalConsequences(request: RefundRequest): string[] {
   const { usage } = request;
+  const refund = `A refund of ${formatPrice(request.amountPaid)} is created, in Processing.`;
+  if (usage.kind === "team") {
+    return [
+      refund,
+      `All ${usage.totalSeats} unclaimed seats are removed, and their codes stop working.`,
+      `Anything else ${request.buyerName} bought for this course is unaffected.`,
+    ];
+  }
   return [
-    `A refund of ${formatPrice(request.amountPaid)} is created, in Processing.`,
-    usage.kind === "team"
-      ? `All ${usage.totalSeats} unclaimed seats are removed, and their codes stop working.`
-      : `${request.buyerName} loses access to the course right away. Their progress is kept.`,
-    `${request.buyerName} can never ask for a refund of this course again.`,
+    refund,
+    `${request.buyerName} loses access to the course right away. Their progress is kept.`,
+    `If ${request.buyerName} buys this course for themselves again, it can't be refunded.`,
   ];
 }
 
