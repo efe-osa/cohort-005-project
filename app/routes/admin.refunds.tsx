@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { data, isRouteErrorResponse, Link, useFetcher } from "react-router";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, ChevronDown } from "lucide-react";
+import { toast } from "sonner";
 import { z } from "zod";
 import type { Route } from "./+types/admin.refunds";
 import { requirePlatformAdmin } from "~/lib/access.server";
@@ -8,13 +9,22 @@ import {
   approveRefundRequest,
   declineRefundRequest,
   listRefundRequests,
+  USAGE_LIMITS,
 } from "~/lib/refunds.server";
 import { parseFormData } from "~/lib/validation";
-import { cn, formatPrice } from "~/lib/utils";
+import { cn, formatPrice, formatRelativeTime } from "~/lib/utils";
 import { RefundRequestStatus } from "~/db/schema";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Label } from "~/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 
 const DECLINE_REASON_NEEDED = "Give the Buyer a reason for declining.";
@@ -44,7 +54,7 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const currentUserId = await requirePlatformAdmin(request);
-  return { currentUserId, ...listRefundRequests() };
+  return { currentUserId, limits: USAGE_LIMITS, ...listRefundRequests() };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -70,7 +80,10 @@ export async function action({ request }: Route.ActionArgs) {
   return { decision: parsed.data.intent };
 }
 
-type RefundRequest = Route.ComponentProps["loaderData"]["open"][number];
+type LoaderData = Route.ComponentProps["loaderData"];
+type RefundRequest = LoaderData["open"][number];
+type Limits = LoaderData["limits"];
+type DecisionIntent = "approve" | "decline";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", {
@@ -78,27 +91,6 @@ function formatDate(iso: string) {
     month: "short",
     day: "numeric",
   });
-}
-
-function UsageFacts({ usage }: { usage: RefundRequest["usage"] }) {
-  if (usage.kind === "team") {
-    return (
-      <Fact label="Team Licence seats">
-        {usage.claimedSeats} of {usage.totalSeats} claimed
-      </Fact>
-    );
-  }
-
-  return (
-    <>
-      <Fact label="Lessons completed (current)">
-        {usage.completedLessons} of {usage.totalLessons}
-      </Fact>
-      <Fact label="Watched (current)">
-        {(usage.watchedSeconds / 3600).toFixed(1)} hours
-      </Fact>
-    </>
-  );
 }
 
 function Fact({
@@ -116,29 +108,129 @@ function Fact({
   );
 }
 
-function RequestCard({
+/** How close one measure is to its limit. A full bar is at the limit. */
+function LimitBar({
+  label,
+  value,
+  limit,
+  shareOfLimit,
+}: {
+  label: string;
+  value: string;
+  limit: string;
+  shareOfLimit: number;
+}) {
+  const reached = shareOfLimit >= 1;
+
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd>
+        <span className="text-sm font-medium">{value}</span>
+        <div className="my-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+          <div
+            className={cn(
+              "h-full rounded-full",
+              reached ? "bg-amber-500" : "bg-primary"
+            )}
+            style={{ width: `${Math.min(shareOfLimit, 1) * 100}%` }}
+          />
+        </div>
+        <span
+          className={cn(
+            "text-xs",
+            reached
+              ? "font-medium text-amber-700 dark:text-amber-400"
+              : "text-muted-foreground"
+          )}
+        >
+          {reached ? `Reached the limit: ${limit}` : `Limit: ${limit}`}
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+function UsageFacts({
+  usage,
+  limits,
+}: {
+  usage: RefundRequest["usage"];
+  limits: Limits;
+}) {
+  if (usage.kind === "team") {
+    return (
+      <Fact label="Team Licence seats">
+        {usage.claimedSeats} of {usage.totalSeats} claimed
+      </Fact>
+    );
+  }
+
+  const completedShare =
+    usage.totalLessons > 0 ? usage.completedLessons / usage.totalLessons : 0;
+
+  return (
+    <>
+      <LimitBar
+        label="Lessons completed (current)"
+        value={`${usage.completedLessons} of ${usage.totalLessons}`}
+        limit={`${limits.completedShare * 100}% of lessons`}
+        shareOfLimit={completedShare / limits.completedShare}
+      />
+      <LimitBar
+        label="Watched (current)"
+        value={`${(usage.watchedSeconds / 3600).toFixed(1)} hours`}
+        limit={`${limits.watchedSeconds / 3600} hours`}
+        shareOfLimit={usage.watchedSeconds / limits.watchedSeconds}
+      />
+    </>
+  );
+}
+
+function Reason({ children }: { children: string }) {
+  return (
+    <blockquote className="border-l-2 pl-3 text-sm whitespace-pre-wrap break-words">
+      {children}
+    </blockquote>
+  );
+}
+
+function OpenRequestCard({
   request,
-  children,
+  limits,
+  isOwn,
+  onDecide,
 }: {
   request: RefundRequest;
-  children: React.ReactNode;
+  limits: Limits;
+  isOwn: boolean;
+  onDecide: (intent: DecisionIntent) => void;
 }) {
+  const { usage } = request;
+  const hasClaimedSeat = usage.kind === "team" && usage.claimedSeats > 0;
+
   return (
     <Card>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="font-semibold">{request.buyerName}</h3>
+            <h2 className="font-semibold">{request.buyerName}</h2>
             <p className="text-sm text-muted-foreground">
               {request.buyerEmail}
             </p>
           </div>
-          <p className="text-sm text-muted-foreground">
-            Requested {formatDate(request.requestedAt)}
+          <p
+            className="text-sm text-muted-foreground"
+            title={formatDate(request.requestedAt)}
+            suppressHydrationWarning
+          >
+            Requested {formatRelativeTime(request.requestedAt)}
           </p>
         </div>
 
-        <dl className="grid grid-cols-2 gap-4 md:grid-cols-5">
+        <Reason>{request.reason}</Reason>
+
+        <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <Fact label="Course">
             <Link
               to={`/courses/${request.courseSlug}`}
@@ -149,146 +241,291 @@ function RequestCard({
           </Fact>
           <Fact label="Purchased">{formatDate(request.purchasedAt)}</Fact>
           <Fact label="Amount paid">{formatPrice(request.amountPaid)}</Fact>
-          <UsageFacts usage={request.usage} />
+          <UsageFacts usage={usage} limits={limits} />
         </dl>
 
-        <blockquote className="border-l-2 pl-3 text-sm whitespace-pre-wrap break-words">
-          {request.reason}
-        </blockquote>
-
-        {children}
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+          {isOwn ? (
+            <p className="text-sm text-muted-foreground">
+              This is your own request, so another Platform Admin has to decide
+              it.
+            </p>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                disabled={hasClaimedSeat}
+                onClick={() => onDecide("approve")}
+              >
+                Approve
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onDecide("decline")}
+              >
+                Decline
+              </Button>
+              {hasClaimedSeat && (
+                <p className="text-sm text-muted-foreground">
+                  A seat has been claimed, so this can only be declined.
+                </p>
+              )}
+            </>
+          )}
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-function DecisionForm({ request }: { request: RefundRequest }) {
-  const fetcher = useFetcher();
-  const [step, setStep] = useState<"choose" | "approve" | "decline">("choose");
+function approvalConsequences(request: RefundRequest): string[] {
+  const { usage } = request;
+  return [
+    `A refund of ${formatPrice(request.amountPaid)} is created, in Processing.`,
+    usage.kind === "team"
+      ? `All ${usage.totalSeats} unclaimed seats are removed, and their codes stop working.`
+      : `${request.buyerName} loses access to the course right away. Their progress is kept.`,
+    `${request.buyerName} can never ask for a refund of this course again.`,
+  ];
+}
+
+function DecisionDialog({
+  request,
+  intent,
+  onClose,
+}: {
+  request: RefundRequest;
+  intent: DecisionIntent;
+  onClose: () => void;
+}) {
+  const fetcher = useFetcher<typeof action>();
   const [declineReason, setDeclineReason] = useState("");
   const isSubmitting = fetcher.state !== "idle";
-  const { usage } = request;
-  const hasClaimedSeat = usage.kind === "team" && usage.claimedSeats > 0;
+  const isApproval = intent === "approve";
 
-  if (step === "choose") {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={hasClaimedSeat}
-          onClick={() => setStep("approve")}
-        >
-          Approve
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => setStep("decline")}>
-          Decline
-        </Button>
-        {hasClaimedSeat && (
-          <p className="text-sm text-muted-foreground">
-            A seat has been claimed, so this can only be declined.
-          </p>
-        )}
-      </div>
+  useEffect(() => {
+    if (fetcher.state !== "idle" || !fetcher.data) return;
+    toast.success(
+      `${request.buyerName}'s request was ${isApproval ? "approved" : "declined"}. We have emailed them.`
     );
-  }
+    onClose();
+  }, [fetcher.state, fetcher.data, request.buyerName, isApproval, onClose]);
 
   return (
-    <fetcher.Form method="post" className="space-y-3 rounded-md border p-3">
-      <input type="hidden" name="intent" value={step} />
-      <input type="hidden" name="requestId" value={request.id} />
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !isSubmitting) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogTitle>
+          {isApproval ? "Approve" : "Decline"} {request.buyerName}&apos;s
+          request?
+        </AlertDialogTitle>
+        <AlertDialogDescription>
+          {request.courseTitle}, {formatPrice(request.amountPaid)}. This
+          decision is final.
+        </AlertDialogDescription>
 
-      {step === "approve" ? (
-        <p className="text-sm">
-          This creates a refund of {formatPrice(request.amountPaid)} and{" "}
-          {usage.kind === "team"
-            ? "removes the unclaimed seats"
-            : `ends ${request.buyerName}'s access to the course`}
-          . It cannot be undone.
-        </p>
-      ) : (
-        <div className="space-y-2">
-          <Label htmlFor={`decline-reason-${request.id}`}>
-            Reason for declining
-          </Label>
-          <Textarea
-            id={`decline-reason-${request.id}`}
-            name="declineReason"
-            rows={3}
-            maxLength={1000}
-            required
-            value={declineReason}
-            onChange={(event) => setDeclineReason(event.target.value)}
-          />
-          <p className="text-xs text-muted-foreground">
-            {request.buyerName} will see this in their email. Declining cannot
-            be undone.
-          </p>
-        </div>
-      )}
+        <fetcher.Form method="post" className="space-y-4">
+          <input type="hidden" name="intent" value={intent} />
+          <input type="hidden" name="requestId" value={request.id} />
 
-      <div className="flex gap-2">
-        <Button
-          type="submit"
-          size="sm"
-          variant={step === "decline" ? "destructive" : "default"}
-          disabled={
-            isSubmitting || (step === "decline" && !declineReason.trim())
-          }
-        >
-          {step === "approve" ? "Approve request" : "Decline request"}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={isSubmitting}
-          onClick={() => setStep("choose")}
-        >
-          Back
-        </Button>
-      </div>
-    </fetcher.Form>
+          {isApproval ? (
+            <ul className="list-disc space-y-1 pl-5 text-sm">
+              {approvalConsequences(request).map((consequence) => (
+                <li key={consequence}>{consequence}</li>
+              ))}
+            </ul>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="decline-reason">Reason for declining</Label>
+              <Textarea
+                id="decline-reason"
+                name="declineReason"
+                rows={4}
+                maxLength={1000}
+                required
+                value={declineReason}
+                onChange={(event) => setDeclineReason(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {request.buyerName} will see this in their email. They keep what
+                they bought.
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <AlertDialogCancel asChild>
+              <Button type="button" variant="outline" disabled={isSubmitting}>
+                Cancel
+              </Button>
+            </AlertDialogCancel>
+            <Button
+              type="submit"
+              variant={isApproval ? "default" : "destructive"}
+              disabled={isSubmitting || (!isApproval && !declineReason.trim())}
+            >
+              {isSubmitting
+                ? "Saving..."
+                : isApproval
+                  ? "Approve request"
+                  : "Decline request"}
+            </Button>
+          </div>
+        </fetcher.Form>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
-function Decision({ request }: { request: RefundRequest }) {
-  const approved = request.status === RefundRequestStatus.Approved;
-
+function StatusBadge({ status }: { status: RefundRequest["status"] }) {
+  const approved = status === RefundRequestStatus.Approved;
   return (
-    <div className="space-y-1 border-t pt-3 text-sm">
-      <p>
-        <span
-          className={cn(
-            "mr-2 rounded-full px-2.5 py-0.5 text-xs font-medium",
-            approved
-              ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-              : "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400"
-          )}
-        >
-          {approved ? "Approved" : "Declined"}
-        </span>
-        <span className="text-muted-foreground">
-          by {request.decidedByName}
-          {request.decidedAt && ` on ${formatDate(request.decidedAt)}`}
-        </span>
-      </p>
-      {request.refund && (
-        <p>
-          Refund of {formatPrice(request.refund.amount)}:{" "}
-          <span className="capitalize">{request.refund.status}</span>
-        </p>
+    <span
+      className={cn(
+        "rounded-full px-2.5 py-0.5 text-xs font-medium",
+        approved
+          ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+          : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300"
       )}
+    >
+      {approved ? "Approved" : "Declined"}
+    </span>
+  );
+}
+
+function HistoryDetails({
+  request,
+  limits,
+}: {
+  request: RefundRequest;
+  limits: Limits;
+}) {
+  return (
+    <div className="space-y-4">
+      <Reason>{request.reason}</Reason>
       {request.declineReason && (
-        <p className="whitespace-pre-wrap break-words">
-          Reason given: {request.declineReason}
+        <p className="text-sm whitespace-pre-wrap break-words">
+          <span className="font-medium">Reason for declining:</span>{" "}
+          {request.declineReason}
         </p>
       )}
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <Fact label="Purchased">{formatDate(request.purchasedAt)}</Fact>
+        <Fact label="Requested">{formatDate(request.requestedAt)}</Fact>
+        <Fact label="Decided by">{request.decidedByName}</Fact>
+        <UsageFacts usage={request.usage} limits={limits} />
+      </dl>
     </div>
   );
 }
 
+function HistoryTable({
+  requests,
+  limits,
+}: {
+  requests: RefundRequest[];
+  limits: Limits;
+}) {
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const headings = ["Buyer", "Course", "Amount paid", "Outcome", "Decided"];
+
+  return (
+    <Card className="overflow-hidden py-0">
+      <CardContent className="overflow-x-auto p-0">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/50">
+              {headings.map((heading) => (
+                <th
+                  key={heading}
+                  className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                >
+                  {heading}
+                </th>
+              ))}
+              <th className="w-10">
+                <span className="sr-only">Details</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {requests.map((request) => {
+              const isExpanded = request.id === expandedId;
+              const detailsId = `refund-request-${request.id}`;
+              return (
+                <Fragment key={request.id}>
+                  <tr className="border-b last:border-0">
+                    <td className="px-4 py-3 font-medium">
+                      {request.buyerName}
+                    </td>
+                    <td className="px-4 py-3">{request.courseTitle}</td>
+                    <td className="px-4 py-3">
+                      {formatPrice(request.amountPaid)}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <StatusBadge status={request.status} />
+                      {request.refund && (
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          Refund{" "}
+                          <span className="capitalize">
+                            {request.refund.status}
+                          </span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
+                      {request.decidedAt && formatDate(request.decidedAt)}
+                    </td>
+                    <td className="pr-2">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-expanded={isExpanded}
+                        aria-controls={detailsId}
+                        aria-label={`Details of ${request.buyerName}'s request`}
+                        onClick={() =>
+                          setExpandedId(isExpanded ? null : request.id)
+                        }
+                      >
+                        <ChevronDown
+                          className={cn(
+                            "transition-transform",
+                            isExpanded && "rotate-180"
+                          )}
+                        />
+                      </Button>
+                    </td>
+                  </tr>
+                  <tr
+                    id={detailsId}
+                    hidden={!isExpanded}
+                    className="border-b bg-muted/30 last:border-0"
+                  >
+                    <td colSpan={headings.length + 1} className="p-4">
+                      <HistoryDetails request={request} limits={limits} />
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
-  const { currentUserId, open, decided } = loaderData;
+  const { currentUserId, limits, open, decided } = loaderData;
+  const [deciding, setDeciding] = useState<{
+    request: RefundRequest;
+    intent: DecisionIntent;
+  } | null>(null);
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -308,36 +545,46 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
         </p>
       </div>
 
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold">Open ({open.length})</h2>
-        {open.length === 0 && (
-          <p className="text-muted-foreground">
-            No refund requests are waiting for review.
-          </p>
-        )}
-        {open.map((request) => (
-          <RequestCard key={request.id} request={request}>
-            {request.buyerId === currentUserId ? (
-              <p className="text-sm text-muted-foreground">
-                This is your own request, so another Platform Admin has to
-                decide it.
-              </p>
-            ) : (
-              <DecisionForm request={request} />
-            )}
-          </RequestCard>
-        ))}
-      </section>
+      <Tabs defaultValue="open" className="gap-4">
+        <TabsList>
+          <TabsTrigger value="open">Open ({open.length})</TabsTrigger>
+          <TabsTrigger value="history">History ({decided.length})</TabsTrigger>
+        </TabsList>
 
-      {decided.length > 0 && (
-        <section className="mt-10 space-y-4">
-          <h2 className="text-lg font-semibold">History ({decided.length})</h2>
-          {decided.map((request) => (
-            <RequestCard key={request.id} request={request}>
-              <Decision request={request} />
-            </RequestCard>
+        <TabsContent value="open" className="space-y-4">
+          {open.length === 0 && (
+            <p className="py-8 text-center text-muted-foreground">
+              No refund requests are waiting for review.
+            </p>
+          )}
+          {open.map((request) => (
+            <OpenRequestCard
+              key={request.id}
+              request={request}
+              limits={limits}
+              isOwn={request.buyerId === currentUserId}
+              onDecide={(intent) => setDeciding({ request, intent })}
+            />
           ))}
-        </section>
+        </TabsContent>
+
+        <TabsContent value="history">
+          {decided.length === 0 ? (
+            <p className="py-8 text-center text-muted-foreground">
+              No refund requests have been decided yet.
+            </p>
+          ) : (
+            <HistoryTable requests={decided} limits={limits} />
+          )}
+        </TabsContent>
+      </Tabs>
+
+      {deciding && (
+        <DecisionDialog
+          request={deciding.request}
+          intent={deciding.intent}
+          onClose={() => setDeciding(null)}
+        />
       )}
     </div>
   );

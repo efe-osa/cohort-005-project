@@ -268,6 +268,14 @@ describe("the review screen", () => {
     });
   });
 
+  it("gives the Refund Eligibility limits that usage is judged against", async () => {
+    // Half the lessons, and two hours.
+    expect((await review(adminId)).limits).toEqual({
+      completedShare: 0.5,
+      watchedSeconds: 7200,
+    });
+  });
+
   it("shows how many Seats of a Team Licence are Claimed", async () => {
     await buyTeamLicence(base.user.id, 5);
     await requestRefund(base.user.id);

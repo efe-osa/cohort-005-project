@@ -1,14 +1,5 @@
 import { data } from "react-router";
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  max,
-  ne,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, max, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "~/db";
 import {
@@ -126,8 +117,12 @@ function getUsage(purchase: {
 // ─── Refund Eligibility ───
 
 const REFUND_WINDOW_DAYS = 14;
-const MAX_WATCHED_SECONDS = 2 * 60 * 60;
-const MAX_COMPLETED_SHARE = 0.5;
+
+/** Reaching either limit ends Refund Eligibility. */
+export const USAGE_LIMITS = {
+  completedShare: 0.5,
+  watchedSeconds: 2 * 60 * 60,
+};
 
 export type RefundEligibility =
   | {
@@ -235,13 +230,13 @@ export function getRefundEligibility(
   const usage = getCourseUsage(userId, courseId);
   if (
     usage.totalLessons > 0 &&
-    usage.completedLessons / usage.totalLessons >= MAX_COMPLETED_SHARE
+    usage.completedLessons / usage.totalLessons >= USAGE_LIMITS.completedShare
   ) {
     return refuse(
       "You have completed too much of this course to request a refund."
     );
   }
-  if (usage.watchedSeconds >= MAX_WATCHED_SECONDS) {
+  if (usage.watchedSeconds >= USAGE_LIMITS.watchedSeconds) {
     return refuse(
       "You have watched too much of this course to request a refund."
     );
