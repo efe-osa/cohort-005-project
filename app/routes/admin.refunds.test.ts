@@ -9,6 +9,7 @@ import * as purchaseRoute from "./courses.$slug.purchase";
 import * as redeemRoute from "./redeem.$code";
 import * as courseRoute from "./courses.$slug";
 import * as teamRoute from "./team";
+import * as settingsRoute from "./settings";
 import { getAccess } from "~/lib/access.server";
 
 const current = vi.hoisted(() => ({ db: undefined as unknown }));
@@ -588,6 +589,93 @@ describe("approving a Team Licence", () => {
       location: "/courses/test-course/welcome",
     });
     expect(await decline(id)).toMatchObject({ status: 200 });
+  });
+});
+
+describe("the Buyer's own Refund Requests, in Settings", () => {
+  async function settings(userId: number) {
+    return settingsRoute.loader(
+      await routeArgs({ pattern: "/settings", params: {}, userId })
+    );
+  }
+
+  it("moves a request from Open to decided, with the full reason it was Declined", async () => {
+    await buy(base.user.id);
+    await requestRefund(base.user.id);
+    const { id } = await openRequest();
+    expect((await settings(base.user.id)).refundRequests).toMatchObject({
+      open: [{ id, reason: REASON }],
+      decided: [],
+    });
+
+    vi.setSystemTime(new Date("2026-06-02T12:00:00Z"));
+    const declineReason = "Most of the course is done. ".repeat(20).trim();
+    await decide(adminId, {
+      intent: "decline",
+      requestId: String(id),
+      declineReason,
+    });
+
+    expect((await settings(base.user.id)).refundRequests).toMatchObject({
+      open: [],
+      decided: [
+        {
+          id,
+          status: schema.RefundRequestStatus.Declined,
+          reason: REASON,
+          declineReason,
+          decidedAt: "2026-06-02T12:00:00.000Z",
+          refund: null,
+        },
+      ],
+    });
+  });
+
+  it("shows the Refund of an Approved request, after access has ended", async () => {
+    await buy(base.user.id);
+    await requestRefund(base.user.id);
+    await approve((await openRequest()).id);
+
+    const { decided } = (await settings(base.user.id)).refundRequests;
+    expect(decided).toMatchObject([
+      {
+        status: schema.RefundRequestStatus.Approved,
+        declineReason: null,
+        refund: { status: "processing", amount: LIST_PRICE },
+      },
+    ]);
+  });
+
+  it("lists every decided request, latest decision first", async () => {
+    await buy(base.user.id);
+    const ids: number[] = [];
+    for (const day of ["02", "03"]) {
+      vi.setSystemTime(new Date(`2026-06-${day}T12:00:00Z`));
+      await requestRefund(base.user.id);
+      const { id } = await openRequest();
+      ids.unshift(id);
+      await decide(adminId, {
+        intent: "decline",
+        requestId: String(id),
+        declineReason: "No.",
+      });
+    }
+
+    const { decided } = (await settings(base.user.id)).refundRequests;
+    expect(decided.map(({ id }) => id)).toEqual(ids);
+  });
+
+  it("shows nobody else's requests, and not who decided", async () => {
+    await buy(base.user.id);
+    await requestRefund(base.user.id);
+    await approve((await openRequest()).id);
+
+    expect((await settings(addUser("Mia"))).refundRequests).toEqual({
+      open: [],
+      decided: [],
+    });
+    const own = await settings(base.user.id);
+    expect(JSON.stringify(own.refundRequests)).not.toContain("Ada");
   });
 });
 
