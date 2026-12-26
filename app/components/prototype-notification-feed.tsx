@@ -28,6 +28,18 @@ const icons: Record<string, typeof Bell> = {
   "role-changed": UserCog,
 };
 
+/** The next step for each type. It names where the row already goes. */
+const nextStep: Record<string, string> = {
+  reply: "Read reply",
+  discussion: "Reply",
+  "course-status": "Open course",
+  "refund-approved": "View refund",
+  "refund-declined": "Read full reason",
+  "seat-claimed": "View team",
+  "refund-requested": "Review request",
+  "role-changed": "Get started",
+};
+
 const POLL_MS = 5000;
 const POPOVER_LIMIT = 10;
 
@@ -271,12 +283,18 @@ export function FeedBell() {
                         if (!item.seen) markSeen(item.id);
                         setOpen(false);
                       }}
-                      className="flex gap-3 px-4 py-3 pr-12 text-sm hover:bg-accent"
+                      className="group flex gap-3 px-4 py-3 pr-12 text-sm hover:bg-accent"
                     >
                       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span className={cn("flex-1 [&_b]:font-medium", item.seen && "text-muted-foreground")}>
                         <Text item={item} />
                         <span className="mt-0.5 block text-xs text-muted-foreground">{ago(item.at, now)}</span>
+                        {/* Part of the row's link, so it adds no second tab stop. */}
+                        {!item.seen && nextStep[item.kind] && (
+                          <span className="mt-2 inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground group-hover:bg-primary/90">
+                            {nextStep[item.kind]}
+                          </span>
+                        )}
                       </span>
                       {!item.seen && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600" />}
                     </Link>
