@@ -9,6 +9,7 @@ import {
 } from "react-router";
 
 import type { Route } from "./+types/root";
+import { PushPrototype } from "~/components/prototype-push";
 import "./app.css";
 
 const darkModeScript = `
@@ -73,6 +74,7 @@ export default function App() {
   return (
     <>
       <NavigationLoadingBar />
+      <PushPrototype />
       <Outlet />
     </>
   );

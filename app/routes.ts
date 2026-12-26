@@ -52,6 +52,8 @@ export default [
   ]),
   // PROTOTYPE, throwaway
   route("prototype/feed", "routes/prototype.feed.ts"),
+  route("prototype/push", "routes/prototype.push.ts"),
+  route("prototype/push/open", "routes/prototype.push-open.ts"),
   route("signup", "routes/signup.tsx"),
   route("login", "routes/login.tsx"),
   route("api/switch-user", "routes/api.switch-user.ts"),

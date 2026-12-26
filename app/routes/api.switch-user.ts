@@ -1,6 +1,7 @@
 import { redirect } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/api.switch-user";
+import { unlink } from "~/lib/prototype-push.server";
 import { setCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 
@@ -16,6 +17,7 @@ export async function action({ request, url }: Route.ActionArgs) {
     throw new Response("Invalid user ID", { status: 400 });
   }
 
+  await unlink(request, "switched user");
   const cookie = await setCurrentUserId(request, parsed.data.userId);
 
   return redirect(url.searchParams.get("redirectTo") ?? "/", {

@@ -1,0 +1,18 @@
+import { start, sleep, O } from "./lib.mjs";
+const email = process.argv[2]; const x = await start("clicks");
+const make = async () => (await x.post({ intent: "send" })).body.event;
+const feed = () => x.p.evaluate(async () => (await (await fetch("/prototype/feed")).json()).unseen);
+const open = async (e) => { await x.p.goto(`${O}/prototype/push/open?event=${e}`, { waitUntil: "load" }); return new URL(x.p.url()).pathname; };
+await x.user("Several roles", 3); await x.click("Turn on push"); await x.until((s) => s.on);
+const [a, b, c, d] = [await make(), await make(), await make(), await make()]; await sleep(3000);
+let before = await feed(); x.say("recipient clicks", { lands: await open(a), unseenBefore: before }); await sleep(1500); x.say("unseen after", await feed());
+before = await feed(); const t = Date.now(); const r = await x.post({ intent: "seen", event: b }); x.say("Mark as seen", { status: r.status, ms: Date.now() - t, before }); await sleep(1500); x.say("unseen after", await feed());
+await x.p.goto(O + "/courses", { waitUntil: "load" }); await x.until((s) => s.on);
+await x.user("Instructor", 2); x.say("someone else, Mark as seen", (await x.post({ intent: "seen", event: c })).status); x.say("someone else clicks, lands", await open(c));
+await x.p.goto(O + "/courses", { waitUntil: "load" }); await x.p.evaluate(() => document.querySelector('button[title="Sign out"]').click()); await x.until((s) => s.user === null);
+x.say("nobody signed in, lands", await open(d));
+await x.p.type("input[name=email]", email); await x.p.evaluate(() => document.querySelector("form button[type=submit]").click()); await x.until((s) => s.user === 3); await sleep(1500);
+x.say("after logging in as recipient, lands", new URL(x.p.url()).pathname); x.say("push restored", await x.until((s) => s.on));
+await sleep(500); x.say("unseen (c should remain)", await feed());
+await make(); x.say("signed out at once, push in flight", (await x.p.goto(O + "/courses", { waitUntil: "load" }), await x.p.evaluate(() => document.querySelector('button[title="Sign out"]').click()), await sleep(5000), await x.st()));
+x.end();

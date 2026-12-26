@@ -153,3 +153,22 @@ export async function sendSample(userId: number, howMany: "one" | "set") {
     await knock().workflows.trigger(`prototype-${kind}`, { recipients: [{ id: knockId(userId) }], data: { ...data, area: areaOf[kind] } });
   }
 }
+
+/* ------------------------------------------------------------------ push */
+
+/** One pushed event: the feed entry goes to Knock, tagged with our own id. */
+export async function sendOne(userId: number, event: string) {
+  await knock().workflows.trigger("prototype-reply", {
+    recipients: [{ id: knockId(userId) }],
+    data: { who: "Marcus Johnson", lesson: "What is TypeScript?", to: lesson, area: "Learning", event_id: event },
+  }, { headers: { "Idempotency-Key": event } });
+  return { title: "Cadence", body: "Marcus Johnson replied to your discussion on What is TypeScript?", to: lesson };
+}
+
+/** Finds the person's Notification from our event id, then marks it seen. */
+export async function markSeenByEvent(userId: number, event: string) {
+  const { items } = await knock().messages.list({ trigger_data: JSON.stringify({ event_id: event }), page_size: 50 }) as unknown as { items: { id: string; recipient: unknown }[] };
+  const mine = items.filter((m) => m.recipient === knockId(userId));
+  if (mine.length === 0) throw new Error("Knock has no message for this event yet");
+  await knock().messages.batch.markAsSeen({ message_ids: mine.map((m) => m.id) });
+}
