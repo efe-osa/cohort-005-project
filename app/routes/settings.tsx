@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Route } from "./+types/settings";
 import { getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
+import { PushSettingsCard } from "~/components/prototype-phone-feed";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -208,6 +209,8 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </fetcher.Form>
         </CardContent>
       </Card>
+
+      <PushSettingsCard role={user.role} />
 
       {openRefundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">

@@ -1,14 +1,8 @@
 // PROTOTYPE, throwaway. Do not merge or promote: rewrite it properly instead.
 //
-// Question (wayfinder ticket #10): what does the in-app Notification feed look
-// like, and how does it behave inside Cadence's existing layout?
-//
-// Variants on every page of the app layout, switchable via `?variant=`:
-//   A  Bell + popover   flat list, opening the feed marks everything seen
-//   B  Full page        nav item, tabs by area, seen one at a time by opening it
-//   C  Docked column    unseen only, grouped by area, stays open as you navigate
-//   D  CHOSEN           A's bell and popover, with B's rule for "seen", B's
-//                       tabs, and a "More" button that opens B's full page
+// Question: how do Notifications work on a phone? Desktop keeps the chosen
+// popover. The phone layouts are in prototype-phone-feed.tsx.
+// Compare them side by side at /prototype/phone.
 //
 // All data is made up and lives in memory. Nothing is saved.
 import { Popover } from "radix-ui";
@@ -62,7 +56,7 @@ type Kind =
 
 type Area = "Learning" | "Teaching" | "Purchases" | "Team" | "Platform" | "Account";
 
-interface FeedItem {
+export interface FeedItem {
   id: number;
   kind: Kind;
   text: ReactNode;
@@ -71,7 +65,7 @@ interface FeedItem {
   seen: boolean;
 }
 
-const kinds: Record<Kind, { area: Area; icon: typeof Bell }> = {
+export const kinds: Record<Kind, { area: Area; icon: typeof Bell }> = {
   reply: { area: "Learning", icon: Reply },
   question: { area: "Teaching", icon: MessageCircleQuestion },
   "course-status": { area: "Teaching", icon: Archive },
@@ -111,7 +105,7 @@ type Seed = [Kind, ReactNode, string, number, boolean];
 const reply = (who: string, title: string, to: string, ago: number, seen: boolean): Seed => [
   "reply",
   <>
-    <b>{who}</b> replied to your comment on <b>{title}</b>
+    <b>{who}</b> replied to your discussion on <b>{title}</b>
   </>,
   to,
   ago,
@@ -127,7 +121,7 @@ const question = (
 ): Seed => [
   "question",
   <>
-    <b>{who}</b> asked a question on <b>{title}</b> in {course}
+    <b>{who}</b> started a discussion on <b>{title}</b> in {course}
   </>,
   to,
   ago,
@@ -232,7 +226,7 @@ const seeds: Record<number, Seed[]> = {
   ],
 };
 
-const people = [
+export const people = [
   { id: 5, label: "Learner" },
   { id: 2, label: "Instructor" },
   { id: 1, label: "Platform Admin" },
@@ -240,7 +234,7 @@ const people = [
   { id: 3, label: "Several roles" },
 ];
 
-type Volume = "normal" | "empty" | "busy";
+export type Volume = "normal" | "empty" | "busy";
 
 function buildFeed(userId: number, volume: Volume): FeedItem[] {
   if (volume === "empty") return [];
@@ -254,7 +248,7 @@ function buildFeed(userId: number, volume: Volume): FeedItem[] {
   }));
 }
 
-function ago(minutes: number) {
+export function ago(minutes: number) {
   if (minutes < 1) return "now";
   if (minutes < HOUR) return `${minutes}m`;
   if (minutes < DAY) return `${Math.floor(minutes / HOUR)}h`;
@@ -262,7 +256,7 @@ function ago(minutes: number) {
   return `${Math.floor(minutes / (7 * DAY))}w`;
 }
 
-function dayLabel(minutes: number) {
+export function dayLabel(minutes: number) {
   if (minutes < 12 * HOUR) return "Today";
   if (minutes < DAY + 12 * HOUR) return "Yesterday";
   if (minutes < 7 * DAY) return "This week";
@@ -271,63 +265,70 @@ function dayLabel(minutes: number) {
 
 /* ----------------------------------------------------------------- state */
 
-const variants = {
-  A: "Bell + popover",
-  B: "Full page",
-  C: "Docked column",
-  D: "Chosen: popover + page",
+export const variants = {
+  A: "Top bar, full-screen feed",
+  B: "Bottom bar, straight to the page",
+  C: "Icon strip, popover",
 } as const;
-type VariantKey = keyof typeof variants;
-const variantKeys = Object.keys(variants) as VariantKey[];
+export type VariantKey = keyof typeof variants;
+export type PushState = "off" | "on" | "blocked" | "iphone";
+
+/** The comparison page passes its choices in the frame's name, which survives
+ *  clicking around inside the frame. */
+function frameConfig() {
+  const [variant, volume, push] = window.name.split("|");
+  const asked = new URLSearchParams(window.location.search).get("variant");
+  return {
+    variant: (variant in variants ? variant : asked && asked in variants ? asked : "A") as VariantKey,
+    volume: (["normal", "empty", "busy"].includes(volume) ? volume : "normal") as Volume,
+    push: (["off", "on", "blocked", "iphone"].includes(push) ? push : "iphone") as PushState,
+    framed: window.self !== window.top,
+  };
+}
 
 const FeedContext = createContext<ReturnType<typeof useFeedState> | null>(null);
 
-function useFeed() {
+export function useFeed() {
   const feed = useContext(FeedContext);
   if (!feed) throw new Error("Feed prototype context missing");
   return feed;
 }
 
 function useFeedState(userId: number) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const param = new URLSearchParams(location.search).get("variant");
-  const [variant, setVariantState] = useState<VariantKey>(
-    variantKeys.includes(param as VariantKey) ? (param as VariantKey) : "A"
-  );
-  const [volume, setVolumeState] = useState<Volume>("normal");
+  // null until the page has loaded, because the choices live in the browser.
+  const [config, setConfig] = useState<ReturnType<typeof frameConfig> | null>(null);
   const [items, setItems] = useState(() => buildFeed(userId, "normal"));
-  const [docked, setDocked] = useState(true);
   const [tab, setTab] = useState<Area | "All">("All");
   const nextId = useRef(1000);
 
-  // Switching user in the DevUI panel gives you that person's feed.
   useEffect(() => {
-    setItems(buildFeed(userId, volume));
+    const next = frameConfig();
+    setConfig(next);
+    setItems(buildFeed(userId, next.volume));
     setTab("All");
   }, [userId]);
 
-  // Keep ?variant= in the URL as you click around the app.
+  function arrive() {
+    const [kind, text, to] = (seeds[userId] ?? seeds[5])[0];
+    setItems((all) => [
+      { id: nextId.current++, kind, text, to, minutesAgo: 0, seen: false },
+      ...all,
+    ]);
+  }
+
   useEffect(() => {
-    if (param === variant) return;
-    const search = new URLSearchParams(location.search);
-    search.set("variant", variant);
-    navigate({ pathname: location.pathname, search: `?${search}`, hash: location.hash }, { replace: true });
-  }, [param, variant, location.pathname]);
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin === window.location.origin && e.data === "prototype-arrive") arrive();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [userId]);
 
   return {
-    variant,
-    setVariant(next: VariantKey) {
-      setVariantState(next);
-      if (next !== "B" && next !== "D" && location.pathname === "/notifications") navigate(`/courses?variant=${next}`);
-    },
-    volume,
-    setVolume(next: Volume) {
-      setVolumeState(next);
-      setItems(buildFeed(userId, next));
-    },
-    docked,
-    setDocked,
+    userId,
+    variant: config?.variant ?? null,
+    push: config?.push ?? "iphone",
+    framed: config?.framed ?? true,
     tab,
     setTab,
     items,
@@ -339,13 +340,6 @@ function useFeedState(userId: number) {
       setItems((all) =>
         all.map((i) => (area === "All" || kinds[i.kind].area === area ? { ...i, seen: true } : i))
       ),
-    arrive() {
-      const [kind, text, to] = (seeds[userId] ?? seeds[5])[0];
-      setItems((all) => [
-        { id: nextId.current++, kind, text, to, minutesAgo: 0, seen: false },
-        ...all,
-      ]);
-    },
   };
 }
 
@@ -354,10 +348,10 @@ export function FeedPrototypeProvider({ userId, children }: { userId: number; ch
   return <FeedContext.Provider value={feed}>{children}</FeedContext.Provider>;
 }
 
-const countLabel = (n: number) => (n > 99 ? "99+" : String(n));
+export const countLabel = (n: number) => (n > 99 ? "99+" : String(n));
 
 /** Only for someone whose Notifications span several areas. Account shows under All. */
-function useTabs() {
+export function useTabs() {
   const { items, tab, setTab } = useFeed();
   const areas = areaOrder.filter(
     (a) => a !== "Account" && items.some((i) => kinds[i.kind].area === a)
@@ -397,19 +391,18 @@ function FeedTabs({ compact = false }: { compact?: boolean }) {
   );
 }
 
-const POPOVER_LIMIT = 10;
+export const POPOVER_LIMIT = 10;
 
 /* -------------------------------------------------- A: bell and popover */
 
-export function VariantABell() {
-  const { variant, items, unseen, markSeen, markAllSeen } = useFeed();
-  const chosen = variant === "D";
+export function DesktopBell() {
+  const { items, unseen, markSeen, markAllSeen } = useFeed();
+  const chosen = true;
   const { shown, active, unseenShown } = useTabs();
   const rows = chosen ? shown.slice(0, POPOVER_LIMIT) : items;
   const [open, setOpen] = useState(false);
   // Remember what was new when it opened, so the dots survive until it closes.
   const [fresh, setFresh] = useState<Set<number>>(new Set());
-  if (variant !== "A" && !chosen) return null;
 
   return (
     <Popover.Root
@@ -424,7 +417,7 @@ export function VariantABell() {
     >
       <Popover.Trigger
         aria-label={`Notifications, ${unseen} new`}
-        className="relative ml-auto rounded-md p-2 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[state=open]:bg-sidebar-accent"
+        className="relative ml-auto hidden rounded-md p-2 md:block text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[state=open]:bg-sidebar-accent"
       >
         <Bell className="size-4" />
         {unseen > 0 && (
@@ -495,7 +488,7 @@ export function VariantABell() {
           )}
           {chosen && items.length > 0 && (
             <Link
-              to="/notifications?variant=D"
+              to="/notifications"
               onClick={() => setOpen(false)}
               className="border-t py-2.5 text-center text-sm font-medium hover:bg-accent"
             >
@@ -510,39 +503,13 @@ export function VariantABell() {
 
 /* ---------------------------------------------------------- B: full page */
 
-export function VariantBNavItem() {
-  const { variant, unseen } = useFeed();
-  if (variant !== "B") return null;
-  return (
-    <NavLink
-      to="/notifications"
-      className={({ isActive }) =>
-        cn(
-          "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-          isActive
-            ? "bg-sidebar-accent text-sidebar-accent-foreground"
-            : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        )
-      }
-    >
-      <Bell className="size-4" />
-      Notifications
-      {unseen > 0 && (
-        <span className="ml-auto rounded-full bg-primary px-2 text-xs leading-5 text-primary-foreground">
-          {countLabel(unseen)}
-        </span>
-      )}
-    </NavLink>
-  );
-}
-
-export function VariantBPage() {
+export function DesktopPage() {
   const { unseen, markSeen, markAllSeen } = useFeed();
   const { areas, active, shown, unseenShown } = useTabs();
   const days = [...new Set(shown.map((i) => dayLabel(i.minutesAgo)))];
 
   return (
-    <div className="mx-auto max-w-4xl p-6 pb-32 lg:p-8 lg:pb-32">
+    <div className="mx-auto hidden max-w-4xl p-6 pb-32 md:block lg:p-8 lg:pb-32">
       <div className="mb-6 flex items-end justify-between">
         <div>
           <h1 className="text-3xl font-bold">Notifications</h1>
@@ -614,154 +581,3 @@ export function VariantBPage() {
   );
 }
 
-/* ------------------------------------------------------ C: docked column */
-
-export function VariantCToggle() {
-  const { variant, unseen, docked, setDocked } = useFeed();
-  if (variant !== "C") return null;
-  return (
-    <button
-      onClick={() => setDocked(!docked)}
-      aria-expanded={docked}
-      className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-    >
-      <span className="relative">
-        <Bell className="size-4" />
-        {unseen > 0 && <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-destructive" />}
-      </span>
-      {unseen > 0 ? `${countLabel(unseen)} new` : "Nothing new"}
-    </button>
-  );
-}
-
-export function VariantCColumn() {
-  const { variant, items, docked, setDocked, markSeen } = useFeed();
-  const [showEarlier, setShowEarlier] = useState(false);
-  if (variant !== "C" || !docked) return null;
-  const waiting = items.filter((i) => !i.seen);
-  const earlier = items.filter((i) => i.seen);
-
-  return (
-    <section
-      aria-label="Notifications"
-      className="flex h-screen w-80 shrink-0 flex-col border-r bg-muted/30"
-    >
-      <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-        <span className="text-sm font-semibold">Waiting for you</span>
-        <button onClick={() => setDocked(false)} title="Hide" className="text-muted-foreground hover:text-foreground">
-          <X className="size-4" />
-        </button>
-      </header>
-      <div className="flex-1 space-y-5 overflow-y-auto p-3 pb-24">
-        {waiting.length === 0 && (
-          <div className="px-4 py-12 text-center">
-            <CircleCheck className="mx-auto mb-3 size-8 text-green-600" />
-            <p className="text-sm font-medium">Nothing waiting</p>
-          </div>
-        )}
-        {areaOrder.map((area) => {
-          const rows = waiting.filter((i) => kinds[i.kind].area === area);
-          if (rows.length === 0) return null;
-          return (
-            <div key={area}>
-              <div className="mb-2 flex justify-between px-1 text-xs font-semibold text-muted-foreground">
-                {area}
-                <span>{rows.length}</span>
-              </div>
-              <div className="space-y-2">
-                {rows.map((item) => (
-                  <Card key={item.id} className="group relative gap-0 p-0 shadow-none">
-                    <Link
-                      to={item.to}
-                      onClick={() => markSeen(item.id)}
-                      className="block p-3 pr-9 text-sm hover:bg-accent"
-                    >
-                      {item.text}
-                      <span className="mt-1 block text-xs text-muted-foreground">{ago(item.minutesAgo)}</span>
-                    </Link>
-                    <button
-                      onClick={() => markSeen(item.id)}
-                      title="Done"
-                      className="absolute right-2 top-2.5 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <Check className="size-4" />
-                    </button>
-                  </Card>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-        {earlier.length > 0 && (
-          <div className="border-t pt-3">
-            <button
-              onClick={() => setShowEarlier(!showEarlier)}
-              className="px-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              {showEarlier ? "Hide" : "Show"} {earlier.length} earlier
-            </button>
-            {showEarlier && (
-              <ul className="mt-2 space-y-2 px-1">
-                {earlier.map((item) => (
-                  <li key={item.id} className="text-xs text-muted-foreground">
-                    <Link to={item.to} className="hover:underline">{item.text}</Link> · {ago(item.minutesAgo)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/* -------------------------------------------------------------- switcher */
-
-export function PrototypeSwitcher({ userId }: { userId: number }) {
-  const { variant, setVariant, volume, setVolume, arrive, items, unseen } = useFeed();
-  const location = useLocation();
-  const step = (by: number) =>
-    setVariant(variantKeys[(variantKeys.indexOf(variant) + by + variantKeys.length) % variantKeys.length]);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement;
-      if (target.closest("input, textarea, select, [contenteditable]")) return;
-      if (event.key === "ArrowLeft") step(-1);
-      if (event.key === "ArrowRight") step(1);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
-  if (import.meta.env.PROD) return null;
-
-  // Pages like /team 404 for the next person, so land somewhere everyone can open.
-  const landing = `${location.pathname === "/notifications" ? "/notifications" : "/courses"}?variant=${variant}`;
-  const pill = (on: boolean) =>
-    cn("rounded-full px-2 py-0.5", on ? "bg-yellow-300 text-black" : "text-white/70 hover:text-white");
-
-  return (
-    <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 space-y-1.5 rounded-2xl bg-black px-4 py-2.5 text-xs text-white shadow-2xl ring-2 ring-yellow-300">
-      <div className="flex items-center justify-center gap-3 text-sm font-semibold">
-        <button onClick={() => step(-1)} aria-label="Previous variant"><ArrowLeft className="size-4" /></button>
-        <span className="w-44 text-center">{variant} ({variants[variant]})</span>
-        <button onClick={() => step(1)} aria-label="Next variant"><ArrowRight className="size-4" /></button>
-      </div>
-      <Form method="post" action={`/api/switch-user?redirectTo=${encodeURIComponent(landing)}`} className="flex justify-center gap-1">
-        {people.map((p) => (
-          <button key={p.id} name="userId" value={p.id} className={pill(p.id === userId)}>{p.label}</button>
-        ))}
-      </Form>
-      <div className="flex items-center justify-center gap-1">
-        {(["normal", "empty", "busy"] as const).map((v) => (
-          <button key={v} onClick={() => setVolume(v)} className={cn(pill(v === volume), "capitalize")}>{v}</button>
-        ))}
-        <span className="mx-1 text-white/30">|</span>
-        <button onClick={arrive} className="rounded-full border border-white/40 px-2 py-0.5 hover:bg-white/10">+ one arrives</button>
-        <span className="ml-2 tabular-nums text-white/60">{unseen} unseen / {items.length}</span>
-      </div>
-    </div>
-  );
-}

@@ -2,11 +2,8 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
-import {
-  FeedPrototypeProvider,
-  PrototypeSwitcher,
-  VariantCColumn,
-} from "~/components/prototype-notification-feed";
+import { FeedPrototypeProvider } from "~/components/prototype-notification-feed";
+import { HideInFrame, PhoneChrome, PhoneBottomBar } from "~/components/prototype-phone-feed";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -234,25 +231,26 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
 
   return (
     <FeedPrototypeProvider userId={currentUser?.id ?? 0}>
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-dvh overflow-hidden max-md:flex-col max-md:has-[[data-rail]]:flex-row">
+      <PhoneChrome currentUser={currentUser} recentCourses={recentCourses} isTeamAdmin={userIsTeamAdmin} />
       <Sidebar
+        className="hidden md:flex"
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
       />
-      {currentUser && <VariantCColumn />}
-      <main className="flex-1 overflow-y-auto">
+      <main className="min-w-0 flex-1 overflow-y-auto">
         <Outlet />
       </main>
-      <DevUI
+      <PhoneBottomBar currentUser={currentUser} recentCourses={recentCourses} isTeamAdmin={userIsTeamAdmin} />
+      <HideInFrame><DevUI
         users={users}
         currentUser={currentUser}
         devCountry={devCountry}
         countryTierInfo={countryTierInfo}
         countries={countries}
-      />
+      /></HideInFrame>
       <Toaster position="bottom-right" richColors closeButton />
-      <PrototypeSwitcher userId={currentUser?.id ?? 0} />
     </div>
     </FeedPrototypeProvider>
   );

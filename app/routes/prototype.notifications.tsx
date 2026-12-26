@@ -1,6 +1,12 @@
-// PROTOTYPE, throwaway: the page used by variant B of the Notification feed.
-import { VariantBPage } from "~/components/prototype-notification-feed";
+// PROTOTYPE, throwaway: the full Notifications page.
+import { DesktopPage } from "~/components/prototype-notification-feed";
+import { PhonePage } from "~/components/prototype-phone-feed";
 
 export default function PrototypeNotifications() {
-  return <VariantBPage />;
+  return (
+    <>
+      <DesktopPage />
+      <PhonePage />
+    </>
+  );
 }
