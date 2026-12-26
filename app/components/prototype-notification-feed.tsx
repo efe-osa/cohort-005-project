@@ -28,16 +28,17 @@ const icons: Record<string, typeof Bell> = {
   "role-changed": UserCog,
 };
 
-/** The next step for each type. It names where the row already goes. */
+/**
+ * The next step for each type, where there is one. It names where the row
+ * already goes. Seat claimed and Role changed need no action, so have none.
+ */
 const nextStep: Record<string, string> = {
-  reply: "Read reply",
+  reply: "Reply",
   discussion: "Reply",
   "course-status": "Open course",
   "refund-approved": "View refund",
   "refund-declined": "Read full reason",
-  "seat-claimed": "View team",
   "refund-requested": "Review request",
-  "role-changed": "Get started",
 };
 
 const POLL_MS = 5000;
