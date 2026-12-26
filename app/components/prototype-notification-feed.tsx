@@ -268,7 +268,7 @@ export function dayLabel(minutes: number) {
 export const variants = {
   A: "Top bar, full-screen feed",
   B: "Bottom bar, straight to the page",
-  C: "Icon strip, popover",
+  C: "Icon strip, popover (chosen)",
 } as const;
 export type VariantKey = keyof typeof variants;
 export type PushState = "off" | "on" | "blocked" | "iphone";

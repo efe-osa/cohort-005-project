@@ -3,11 +3,12 @@
 //   B  Bar along the bottom. Its Notifications button goes straight to the full
 //      page, so there is no popover on a phone.
 //   C  The sidebar shrinks to a strip of icons. The bell opens the desktop
-//      popover, squeezed to fit beside it.
+//      popover, squeezed to fit beside it. CHOSEN, with a menu button at the
+//      bottom of the strip that opens the whole sidebar.
 import { Dialog, Popover } from "radix-ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
-import { Bell, BookOpen, Check, Menu, Settings, UsersRound, X } from "lucide-react";
+import { Bell, BookOpen, Check, Menu, UsersRound, X } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Sidebar, isVisible, navItems, type SidebarProps } from "~/components/sidebar";
@@ -222,7 +223,8 @@ function TopBar(props: SidebarProps) {
   );
 }
 
-function IconStrip({ currentUser, isTeamAdmin }: SidebarProps) {
+function IconStrip(props: SidebarProps) {
+  const { currentUser, isTeamAdmin } = props;
   const { unseen } = useFeed();
   const [open, setOpen] = useState(false);
   const link = ({ isActive }: { isActive: boolean }) =>
@@ -231,7 +233,7 @@ function IconStrip({ currentUser, isTeamAdmin }: SidebarProps) {
     <aside data-rail className="flex h-dvh w-14 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-2 text-sidebar-foreground md:hidden">
       {currentUser && (
         <Popover.Root open={open} onOpenChange={setOpen}>
-          <Popover.Trigger aria-label={`Notifications, ${unseen} new`} className="relative flex size-11 items-center justify-center rounded-md data-[state=open]:bg-sidebar-accent">
+          <Popover.Trigger aria-label={`Notifications, ${unseen} new`} className="relative flex size-11 shrink-0 items-center justify-center rounded-md data-[state=open]:bg-sidebar-accent">
             <Bell className="size-5" />
             <Count className="right-0 top-1" />
           </Popover.Trigger>
@@ -243,11 +245,17 @@ function IconStrip({ currentUser, isTeamAdmin }: SidebarProps) {
           </Popover.Portal>
         </Popover.Root>
       )}
-      {navItems.filter((i) => isVisible(i, currentUser?.role ?? null)).map((i) => (
-        <NavLink key={i.to} to={i.to} aria-label={i.label} className={link}>{i.icon}</NavLink>
-      ))}
-      {isTeamAdmin && <NavLink to="/team" aria-label="Team" className={link}><UsersRound /></NavLink>}
-      <NavLink to="/settings" aria-label="Settings" className={(s) => cn(link(s), "mt-auto")}><Settings /></NavLink>
+      {/* Scrolls on a short screen, so the bell and the menu always stay put. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&>*]:shrink-0">
+        {navItems.filter((i) => isVisible(i, currentUser?.role ?? null)).map((i) => (
+          <NavLink key={i.to} to={i.to} aria-label={i.label} className={link}>{i.icon}</NavLink>
+        ))}
+        {isTeamAdmin && <NavLink to="/team" aria-label="Team" className={link}><UsersRound /></NavLink>}
+      </div>
+      {/* The whole sidebar with names, recent courses, dark mode, Settings and sign out. */}
+      <MenuDrawer {...props}>
+        <button aria-label="Menu" className="flex size-11 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70"><Menu className="size-5" /></button>
+      </MenuDrawer>
     </aside>
   );
 }
