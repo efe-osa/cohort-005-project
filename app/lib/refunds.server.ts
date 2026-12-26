@@ -329,6 +329,42 @@ export function listRefundRequests() {
 }
 
 /**
+ * A Buyer's own requests, for Settings. Open ones first in the order they were
+ * made, then the decided ones, latest decision first. Leaves out who decided.
+ */
+export function listBuyerRefundRequests(buyerId: number) {
+  const rows = db
+    .select({
+      id: refundRequests.id,
+      status: refundRequests.status,
+      reason: refundRequests.reason,
+      requestedAt: refundRequests.requestedAt,
+      decidedAt: refundRequests.decidedAt,
+      declineReason: refundRequests.declineReason,
+      refund: { status: refunds.status, amount: refunds.amount },
+      amountPaid: purchases.amountPaid,
+      courseTitle: courses.title,
+      courseSlug: courses.slug,
+    })
+    .from(refundRequests)
+    .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .leftJoin(refunds, eq(refunds.refundRequestId, refundRequests.id))
+    .where(eq(purchases.userId, buyerId))
+    .orderBy(
+      desc(refundRequests.decidedAt),
+      asc(refundRequests.requestedAt),
+      asc(refundRequests.id)
+    )
+    .all();
+
+  return {
+    open: rows.filter((row) => row.status === RefundRequestStatus.Open),
+    decided: rows.filter((row) => row.status !== RefundRequestStatus.Open),
+  };
+}
+
+/**
  * The request, if this Platform Admin may decide it. Throws otherwise. Call it
  * inside the transaction that writes the decision.
  */
