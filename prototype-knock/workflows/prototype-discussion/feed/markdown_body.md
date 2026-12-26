@@ -1,0 +1,1 @@
+**{{data.who}}** started a discussion on **{{data.lesson}}** in {{data.course}}

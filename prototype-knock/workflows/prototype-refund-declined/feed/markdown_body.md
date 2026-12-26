@@ -1,0 +1,1 @@
+Your refund request for **{{data.course}}** was declined. Reason: {{data.reason}}

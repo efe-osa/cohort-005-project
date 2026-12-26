@@ -1,0 +1,1 @@
+**{{data.who}}** replied to your discussion on **{{data.lesson}}**

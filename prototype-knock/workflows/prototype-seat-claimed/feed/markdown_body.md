@@ -1,0 +1,1 @@
+**{{data.who}}** claimed a seat in **{{data.course}}**. {{data.claimed}} of 10 claimed.

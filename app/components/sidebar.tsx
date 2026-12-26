@@ -3,11 +3,7 @@ import { useState, useEffect } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
-import {
-  VariantABell,
-  VariantBNavItem,
-  VariantCToggle,
-} from "~/components/prototype-notification-feed";
+import { FeedBell } from "~/components/prototype-notification-feed";
 import {
   BookOpen,
   ChartColumn,
@@ -145,12 +141,10 @@ export function Sidebar({
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence
         </NavLink>
-        {currentUser && <VariantABell />}
+        {currentUser && <FeedBell />}
       </div>
 
       <nav className="flex-1 space-y-1 p-3">
-        {currentUser && <VariantBNavItem />}
-        {currentUser && <VariantCToggle />}
         {navItems
           .filter((item) => isVisible(item, currentUserRole))
           .map((item) => (

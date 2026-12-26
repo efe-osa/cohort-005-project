@@ -50,6 +50,8 @@ export default [
     route("notifications", "routes/prototype.notifications.tsx"),
     route("redeem/:code", "routes/redeem.$code.tsx"),
   ]),
+  // PROTOTYPE, throwaway
+  route("prototype/feed", "routes/prototype.feed.ts"),
   route("signup", "routes/signup.tsx"),
   route("login", "routes/login.tsx"),
   route("api/switch-user", "routes/api.switch-user.ts"),

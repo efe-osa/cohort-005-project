@@ -5,8 +5,8 @@ import { DevUI } from "~/components/dev-ui";
 import {
   FeedPrototypeProvider,
   PrototypeSwitcher,
-  VariantCColumn,
 } from "~/components/prototype-notification-feed";
+import { readFeed } from "~/lib/prototype-knock.server";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -203,7 +203,14 @@ export async function loader({ request }: Route.LoaderArgs) {
       })
     : [];
 
+  // PROTOTYPE: put the count in the first HTML, but don't make every click in
+  // the app wait for Knock. After that the browser asks for the feed itself.
+  const isPageLoad = request.headers.get("Sec-Fetch-Dest") === "document";
+  const feed =
+    currentUser && isPageLoad ? await readFeed(currentUser.id, "All") : null;
+
   return {
+    feed,
     users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
@@ -223,6 +230,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function AppLayout({ loaderData }: Route.ComponentProps) {
   const {
+    feed,
     users,
     currentUser,
     recentCourses,
@@ -233,14 +241,13 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   } = loaderData;
 
   return (
-    <FeedPrototypeProvider userId={currentUser?.id ?? 0}>
+    <FeedPrototypeProvider key={currentUser?.id ?? 0} userId={currentUser?.id ?? 0} initial={feed}>
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
       />
-      {currentUser && <VariantCColumn />}
       <main className="flex-1 overflow-y-auto">
         <Outlet />
       </main>

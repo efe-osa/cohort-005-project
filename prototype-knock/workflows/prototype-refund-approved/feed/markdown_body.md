@@ -1,0 +1,1 @@
+Your refund request for **{{data.course}}** was approved. We're processing your refund of {{data.amount}}.

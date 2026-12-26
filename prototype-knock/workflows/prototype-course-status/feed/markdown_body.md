@@ -1,0 +1,1 @@
+**{{data.course}}** was changed from {{data.from}} to {{data.status}} by a Platform Admin
