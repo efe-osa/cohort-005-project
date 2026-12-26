@@ -30,12 +30,11 @@ const icons: Record<string, typeof Bell> = {
 
 /**
  * The next step for each type, where there is one. It names where the row
- * already goes. Seat claimed and Role changed need no action, so have none.
+ * already goes. Seat claimed, Course status changed and Role changed have none.
  */
 const nextStep: Record<string, string> = {
   reply: "Reply",
   discussion: "Reply",
-  "course-status": "Open course",
   "refund-approved": "View refund",
   "refund-declined": "Read full reason",
   "refund-requested": "Review request",
