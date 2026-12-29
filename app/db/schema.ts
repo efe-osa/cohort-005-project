@@ -56,6 +56,13 @@ export enum NotificationType {
   RefundRequestDeclined = "refund-request-declined",
 }
 
+/** One per refund email. They all use the same workflow at Knock. */
+export enum EmailType {
+  RefundRequested = "refund-requested-email",
+  RefundApproved = "refund-approved-email",
+  RefundDeclined = "refund-declined-email",
+}
+
 export enum OutboxStatus {
   /** Not accepted by Knock yet, whether or not it has been tried. */
   Pending = "pending",
@@ -434,8 +441,9 @@ export const outboxEvents = sqliteTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID().replaceAll("-", "")),
-    type: text("type").notNull().$type<NotificationType>(),
-    // What Knock is given about the event: references, never details.
+    type: text("type").notNull().$type<NotificationType | EmailType>(),
+    // What Knock is given about the event. For a Notification: references, never
+    // details. For an email: its whole content.
     payload: text("payload", { mode: "json" })
       .notNull()
       .$type<Record<string, string | number>>(),
@@ -443,6 +451,8 @@ export const outboxEvents = sqliteTable(
     recipients: text("recipients", { mode: "json" })
       .notNull()
       .$type<string[]>(),
+    // Where an email goes. Null for a Notification.
+    emailAddress: text("email_address"),
     status: text("status")
       .notNull()
       .$type<OutboxStatus>()

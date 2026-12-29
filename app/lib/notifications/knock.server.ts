@@ -8,7 +8,7 @@ const KNOCK_URL = "https://api.eu.knock.app";
 
 const SETTINGS = ["KNOCK_API_KEY", "KNOCK_FEED_CHANNEL_ID"] as const;
 
-export function missingKnockSettings() {
+export function missingKnockSettings(): string[] {
   return SETTINGS.filter((name) => !process.env[name]);
 }
 
@@ -30,13 +30,18 @@ export function connectToKnock() {
       id: string;
       workflow: string;
       recipients: string[];
+      /** For an email, which has one recipient. Null keeps Knock from it. */
+      emailAddress: string | null;
       payload: Record<string, string | number>;
     }) {
       await client.workflows.trigger(
         event.workflow,
         {
           // Never bare ids: Knock drops any it hasn't seen, without an error.
-          recipients: event.recipients.map((id) => ({ id })),
+          recipients: event.recipients.map((id) => ({
+            id,
+            ...(event.emailAddress !== null && { email: event.emailAddress }),
+          })),
           data: { ...event.payload, event_id: event.id },
         },
         { idempotencyKey: event.id, timeout: 10_000 }

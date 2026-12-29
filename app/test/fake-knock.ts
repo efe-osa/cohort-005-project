@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, vi } from "vitest";
 import { z } from "zod";
 
@@ -15,8 +17,25 @@ const triggerSchema = z.object({
 });
 const batchSchema = z.object({ message_ids: z.array(z.string()) });
 
+const WORKFLOWS = path.resolve(import.meta.dirname, "../../knock/workflows");
+const workflowSchema = z.object({
+  steps: z.array(z.object({ channel_type: z.string() })),
+});
+
+/** The channels a workflow in this repo sends to, or null if there isn't one. */
+function channelsOf(workflow: string) {
+  const file = path.join(WORKFLOWS, workflow, "workflow.json");
+  if (!existsSync(file)) return null;
+  const { steps } = workflowSchema.parse(
+    JSON.parse(readFileSync(file, "utf8"))
+  );
+  return steps.map((step) => step.channel_type);
+}
+
 type Message = {
   id: string;
+  /** Such as "in_app_feed" or "email". */
+  channel: string;
   recipient: string;
   workflow: string;
   data: Record<string, unknown>;
@@ -69,6 +88,9 @@ export function useFakeKnock() {
         : failure(400, "idempotency_key_reused");
     }
 
+    const channels = channelsOf(workflow);
+    if (!channels) return failure(404, "resource_missing");
+
     const ids: string[] = [];
     for (const recipient of recipients) {
       if (typeof recipient === "string") {
@@ -83,14 +105,17 @@ export function useFakeKnock() {
 
     for (const id of ids) {
       people.add(id);
-      messages.unshift({
-        id: `message_${messages.length + 1}`,
-        recipient: id,
-        workflow,
-        data,
-        insertedAt: new Date().toISOString(),
-        seenAt: null,
-      });
+      for (const channel of channels) {
+        messages.unshift({
+          id: `message_${messages.length + 1}`,
+          channel,
+          recipient: id,
+          workflow,
+          data,
+          insertedAt: new Date().toISOString(),
+          seenAt: null,
+        });
+      }
     }
     const response = { workflow_run_id: crypto.randomUUID() };
     if (key !== null) accepted.set(key, { body, response });
@@ -104,6 +129,7 @@ export function useFakeKnock() {
     const matching = messages.filter(
       (message) =>
         message.recipient === recipient &&
+        message.channel === "in_app_feed" &&
         Object.entries(wanted).every(([k, v]) => message.data[k] === v)
     );
     const size = Number(search.get("page_size") ?? 50);

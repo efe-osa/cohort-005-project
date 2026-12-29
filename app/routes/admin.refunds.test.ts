@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
+import { runJob } from "~/lib/notifications/job.server";
 import * as reviewRoute from "./admin.refunds";
 import * as refundRoute from "./courses.$slug.refund";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -58,12 +59,13 @@ beforeEach(() => {
   );
 
   log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "info").mockImplementation(() => {});
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") });
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  log.mockRestore();
+  vi.restoreAllMocks();
 });
 
 // ─── What people do, through the routes they do it with ───
@@ -233,14 +235,16 @@ function watch(userId: number, lessonId: number, positionSeconds: number) {
     .run();
 }
 
-function emails() {
+/** The emails that would have been sent. None are allowed out in tests. */
+async function emails() {
+  await runJob({ now: new Date() });
   return log.mock.calls
     .map((call: unknown[]) => String(call[0]))
-    .filter((line: string) => line.startsWith("[email]"));
+    .filter((line: string) => line.startsWith("[email] to="));
 }
 
-function lastEmail() {
-  return emails().at(-1) ?? "";
+async function lastEmail() {
+  return (await emails()).at(-1) ?? "";
 }
 
 // ─── Tests ───
@@ -684,7 +688,7 @@ describe("the Buyer's emails", () => {
     await buyTeamLicence(base.user.id, 3);
     await requestRefund(base.user.id);
 
-    expect(lastEmail()).toContain("$150.00, the amount you paid");
+    expect(await lastEmail()).toContain("$150.00, the amount you paid");
   });
 
   it("tells them when the request is Approved", async () => {
@@ -692,10 +696,10 @@ describe("the Buyer's emails", () => {
     await requestRefund(base.user.id);
     await approve((await openRequest()).id);
 
-    expect(emails()).toHaveLength(2);
-    expect(lastEmail()).toContain("to=test@example.com");
-    expect(lastEmail()).toContain("approved");
-    expect(lastEmail()).toContain("$50.00");
+    expect(await emails()).toHaveLength(2);
+    expect(await lastEmail()).toContain("to=test@example.com");
+    expect(await lastEmail()).toContain("approved");
+    expect(await lastEmail()).toContain("$50.00");
   });
 
   it("tells them why the request is Declined", async () => {
@@ -703,10 +707,10 @@ describe("the Buyer's emails", () => {
     await requestRefund(base.user.id);
     await decline((await openRequest()).id, "You downloaded everything.");
 
-    expect(emails()).toHaveLength(2);
-    expect(lastEmail()).toContain("to=test@example.com");
-    expect(lastEmail()).toContain("declined");
-    expect(lastEmail()).toContain("You downloaded everything.");
+    expect(await emails()).toHaveLength(2);
+    expect(await lastEmail()).toContain("to=test@example.com");
+    expect(await lastEmail()).toContain("declined");
+    expect(await lastEmail()).toContain("You downloaded everything.");
   });
 
   it("sends nothing when a decision is refused", async () => {
@@ -716,7 +720,7 @@ describe("the Buyer's emails", () => {
     await decline(id, "");
     await approve(id, base.user.id);
 
-    expect(emails()).toHaveLength(1);
+    expect(await emails()).toHaveLength(1);
   });
 });
 
@@ -745,7 +749,7 @@ describe("Refund Eligibility", () => {
 
     expect(results.map(({ status }) => status).sort()).toEqual([302, 409]);
     expect((await review(adminId)).open).toHaveLength(1);
-    expect(emails()).toHaveLength(1);
+    expect(await emails()).toHaveLength(1);
   });
 
   it("offers and accepts a request only under half the lessons", async () => {
@@ -824,7 +828,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       amountPaid: 5000,
       usage: { kind: "personal" },
     });
-    expect(lastEmail()).toContain("$50.00, the amount you paid");
+    expect(await lastEmail()).toContain("$50.00, the amount you paid");
   });
 
   it("can still ask about their own purchase once a Seat is Claimed", async () => {

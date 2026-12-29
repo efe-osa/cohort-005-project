@@ -453,15 +453,19 @@ describe("sending events", () => {
 });
 
 describe("starting the server", () => {
-  it.each(["KNOCK_API_KEY", "KNOCK_FEED_CHANNEL_ID"])(
-    "is refused in production without %s",
-    (name) => {
-      vi.stubEnv("DEV", false);
-      vi.stubEnv(name, undefined);
+  it.each([
+    "KNOCK_API_KEY",
+    "KNOCK_FEED_CHANNEL_ID",
+    "RESEND_API_KEY",
+    "APP_URL",
+  ])("is refused in production without %s", (name) => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("RESEND_API_KEY", "re_fake");
+    vi.stubEnv("APP_URL", "https://cadence.example");
+    vi.stubEnv(name, undefined);
 
-      expect(() => startNotifications()).toThrow(name);
-    }
-  );
+    expect(() => startNotifications()).toThrow(name);
+  });
 
   it("runs one job, however often development reloads the code", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

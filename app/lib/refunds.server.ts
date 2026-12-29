@@ -14,26 +14,21 @@ import {
   refunds,
   users,
   videoWatchEvents,
+  EmailType,
   LessonProgressStatus,
   NotificationType,
   RefundRequestStatus,
   UserRole,
 } from "~/db/schema";
-import { saveEvent, type Transaction } from "~/lib/notifications/outbox.server";
+import { absoluteUrl } from "~/lib/notifications/email.server";
+import {
+  saveEmail,
+  saveEvent,
+  type Transaction,
+} from "~/lib/notifications/outbox.server";
+import { refundRequestLink } from "~/lib/refunds";
 import { knockIdOf } from "~/lib/users.server";
 import { formatPrice } from "~/lib/utils";
-
-// ─── Email ───
-
-/** There is no mail transport yet, so the message goes to the server log. */
-export function sendEmail(email: {
-  to: string;
-  subject: string;
-  lines: string[];
-}) {
-  const body = [...email.lines, "", "— The Cadence team"].join("\n");
-  console.log(`[email] to=${email.to} subject=${email.subject}\n${body}`);
-}
 
 // ─── How much of a purchase has been used ───
 
@@ -333,7 +328,7 @@ export function listRefundRequests() {
 }
 
 /**
- * Makes a Refund Request, and confirms it to the Buyer by email. Throws if the
+ * Makes a Refund Request, and saves an email confirming it to the Buyer. Throws if the
  * purchase isn't eligible. The caller checks that the purchase is the Buyer's.
  */
 export function makeRefundRequest(
@@ -372,22 +367,25 @@ export function makeRefundRequest(
         causedBy: purchase.userId,
         occurredAt: request.requestedAt,
       });
+      emailBuyer(tx, EmailType.RefundRequested, {
+        request: {
+          id: request.id,
+          buyerId: purchase.userId,
+          buyerName: buyer.name,
+          buyerEmail: buyer.email,
+        },
+        subject: `Refund requested — ${course.title}`,
+        lines: [
+          `We have your refund request for "${course.title}".`,
+          `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
+          "",
+          "Our team reviews every refund request by hand. You do not need to do anything else. The decision will appear in your Notifications.",
+        ],
+        occurredAt: request.requestedAt,
+      });
     },
     { behavior: "immediate" }
   );
-
-  sendEmail({
-    to: buyer.email,
-    subject: `Refund requested — ${course.title}`,
-    lines: [
-      `Hi ${buyer.name},`,
-      "",
-      `We have your refund request for "${course.title}".`,
-      `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
-      "",
-      "Our team reviews every refund request by hand. You do not need to do anything else — we will email you again once it has been reviewed.",
-    ],
-  });
 }
 
 /**
@@ -469,13 +467,47 @@ function notifyOfDecision(
   });
 }
 
+/** Gives nothing away, because a phone may show it while locked. */
+function decisionSubject(request: { courseTitle: string }) {
+  return `There's a decision on your refund request for ${request.courseTitle}`;
+}
+
+/** Saves an email to the Buyer, who can't turn these off. */
+function emailBuyer(
+  tx: Transaction,
+  type: EmailType,
+  email: {
+    request: {
+      id: number;
+      buyerId: number;
+      buyerName: string;
+      buyerEmail: string;
+    };
+    subject: string;
+    lines: string[];
+    occurredAt: string;
+  }
+) {
+  const { request, subject, lines, occurredAt } = email;
+  saveEmail(tx, type, {
+    to: { knockId: knockIdOf(request.buyerId), address: request.buyerEmail },
+    content: {
+      refund_request_id: request.id,
+      subject,
+      text: [`Hi ${request.buyerName},`, "", ...lines].join("\n"),
+      link: absoluteUrl(refundRequestLink(request.id)),
+    },
+    occurredAt,
+  });
+}
+
 /**
  * Approves the request, creates its Refund, and takes back what the purchase
  * gave: the Unclaimed Seats of a Team Licence, or the Buyer's own access.
  * Progress is kept, so that buying the course again brings it back.
  */
 export function approveRefundRequest(requestId: number, adminId: number) {
-  const { request, isTeamLicence } = db.transaction(
+  db.transaction(
     (tx) => {
       const request = getDecidableRequest(requestId, adminId);
       const seats = getSeatCounts(request.purchaseId);
@@ -524,26 +556,22 @@ export function approveRefundRequest(requestId: number, adminId: number) {
         adminId,
         decidedAt: now,
       });
-
-      return { request, isTeamLicence };
+      emailBuyer(tx, EmailType.RefundApproved, {
+        request,
+        subject: decisionSubject(request),
+        lines: [
+          `We have approved your refund request for "${request.courseTitle}".`,
+          `We are now processing your refund of ${formatPrice(request.amountPaid)}, the amount you paid.`,
+          "",
+          isTeamLicence
+            ? "The seats you bought have been removed, and their codes no longer work."
+            : "Your access to the course has ended. We have kept your progress, so it will be there if you ever buy the course again.",
+        ],
+        occurredAt: now,
+      });
     },
     { behavior: "immediate" }
   );
-
-  sendEmail({
-    to: request.buyerEmail,
-    subject: `Refund request approved — ${request.courseTitle}`,
-    lines: [
-      `Hi ${request.buyerName},`,
-      "",
-      `We have approved your refund request for "${request.courseTitle}".`,
-      `We are now processing your refund of ${formatPrice(request.amountPaid)}, the amount you paid.`,
-      "",
-      isTeamLicence
-        ? "The seats you bought have been removed, and their codes no longer work."
-        : "Your access to the course has ended. We have kept your progress, so it will be there if you ever buy the course again.",
-    ],
-  });
 }
 
 export function declineRefundRequest(
@@ -551,7 +579,7 @@ export function declineRefundRequest(
   adminId: number,
   declineReason: string
 ) {
-  const request = db.transaction(
+  db.transaction(
     (tx) => {
       const request = getDecidableRequest(requestId, adminId);
       const now = new Date().toISOString();
@@ -571,24 +599,20 @@ export function declineRefundRequest(
         adminId,
         decidedAt: now,
       });
-
-      return request;
+      emailBuyer(tx, EmailType.RefundDeclined, {
+        request,
+        subject: decisionSubject(request),
+        lines: [
+          `We have declined your refund request for "${request.courseTitle}".`,
+          "",
+          "The reason:",
+          declineReason,
+          "",
+          "Nothing about your purchase has changed.",
+        ],
+        occurredAt: now,
+      });
     },
     { behavior: "immediate" }
   );
-
-  sendEmail({
-    to: request.buyerEmail,
-    subject: `Refund request declined — ${request.courseTitle}`,
-    lines: [
-      `Hi ${request.buyerName},`,
-      "",
-      `We have declined your refund request for "${request.courseTitle}".`,
-      "",
-      "The reason:",
-      declineReason,
-      "",
-      "Nothing about your purchase has changed.",
-    ],
-  });
 }
