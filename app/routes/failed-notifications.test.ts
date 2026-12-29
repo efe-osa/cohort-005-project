@@ -237,7 +237,7 @@ async function failAnEvent(state: typeof knock.state = "down") {
 }
 
 /** The ids the command lists. */
-async function listed() {
+async function listed(): Promise<string[]> {
   const { output } = await repairCommand(["list"]);
   return output.match(/[0-9a-f]{32}/g) ?? [];
 }

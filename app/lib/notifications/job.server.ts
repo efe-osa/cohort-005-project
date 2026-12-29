@@ -5,7 +5,7 @@ import { definitions } from "./definitions.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
-// Sent side by side, so that one Knock is slow to answer can't hold up the
+// Sent side by side, so that an event Knock is slow to answer can't hold up the
 // others. The rest wait for the next run, a second later, so a run is never
 // much longer than one slow answer.
 const EVENTS_PER_RUN = 50;
