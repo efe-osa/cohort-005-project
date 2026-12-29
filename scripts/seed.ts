@@ -69,6 +69,7 @@ async function seed() {
     DROP TABLE IF EXISTS outages;
     DROP TABLE IF EXISTS push_sends;
     DROP TABLE IF EXISTS push_subscriptions;
+    DROP TABLE IF EXISTS push_browsers;
     DROP TABLE IF EXISTS outbox_events;
     DROP TABLE IF EXISTS comments;
     DROP TABLE IF EXISTS course_ratings;

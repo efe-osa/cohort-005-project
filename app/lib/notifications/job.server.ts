@@ -22,6 +22,7 @@ import {
 import { reportProblems } from "./problems.server";
 import { savePushes, sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
+import { forgetUnvisitedBrowsers } from "./subscriptions.server";
 
 // Sent side by side, so that an event Knock is slow to answer can't hold up the
 // others. The rest wait for the next run, a second later, so a run is never
@@ -34,6 +35,8 @@ const EVENTS_PER_RUN = 50;
  * keep failing. Tests call this themselves, with their own clock.
  */
 export async function runJob({ now }: { now: Date }) {
+  // First, so that nothing is pushed to them in this run.
+  forgetUnvisitedBrowsers(now);
   await Promise.all([sendDueEvents(now), checkDeliveries(now)]);
   reportProblems(now);
   // Side by side, so that a run takes no longer than two slow answers.

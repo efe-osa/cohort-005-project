@@ -1,12 +1,13 @@
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, lt, ne, notExists, or, gte } from "drizzle-orm";
 import { createCookie, data } from "react-router";
 import { z } from "zod";
 import { db } from "~/db";
-import { pushSubscriptions } from "~/db/schema";
+import { PushAnswer, pushBrowsers, pushSubscriptions } from "~/db/schema";
 import { REFUSED_ADDRESS, type PushSetup } from "./push";
+import type { Transaction } from "./outbox.server";
 import { isPushAddress, pushKeys } from "./push-services.server";
 
-// Who has push on in which browser.
+// Who has push on in which browser, and who wants it back when they return.
 
 /** Holds the random id we know a browser by, whoever is signed in. */
 const browserCookie = createCookie("cadence_browser", {
@@ -25,10 +26,19 @@ async function browserIdOf(request: Request) {
 /** The user id must come from the session, never from the request. */
 export async function readPushSetup(
   request: Request,
-  userId: number
+  userId: number | null
 ): Promise<PushSetup> {
   const keys = pushKeys();
   if (!keys) return { status: "not-set-up" };
+
+  if (userId === null) {
+    return {
+      status: "ready",
+      publicKey: keys.publicKey,
+      endpoint: null,
+      wanted: false,
+    };
+  }
 
   const browserId = await browserIdOf(request);
   const subscription =
@@ -49,7 +59,109 @@ export async function readPushSetup(
     status: "ready",
     publicKey: keys.publicKey,
     endpoint: subscription?.endpoint ?? null,
+    wanted:
+      browserId !== null && findAnswer(browserId, userId) === PushAnswer.On,
   };
+}
+
+function findAnswer(browserId: string, userId: number) {
+  return db
+    .select({ answer: pushBrowsers.answer })
+    .from(pushBrowsers)
+    .where(
+      and(
+        eq(pushBrowsers.browserId, browserId),
+        eq(pushBrowsers.userId, userId)
+      )
+    )
+    .get()?.answer;
+}
+
+function saveAnswer(
+  tx: Transaction,
+  browserId: string,
+  userId: number,
+  answer: PushAnswer
+) {
+  const values = { answer, lastVisitAt: new Date().toISOString() };
+  tx.insert(pushBrowsers)
+    .values({ browserId, userId, ...values })
+    .onConflictDoUpdate({
+      target: [pushBrowsers.browserId, pushBrowsers.userId],
+      set: values,
+    })
+    .run();
+}
+
+/**
+ * What every page does once it has loaded, whoever is signed in. It stops the
+ * push of anyone who was here before without signing out. Gives back the
+ * `Set-Cookie` header too, which keeps a browser we know for another year.
+ */
+export async function visitBrowser(request: Request, userId: number | null) {
+  await stopPushOfOthers(request, userId);
+
+  const browserId = await browserIdOf(request);
+  if (browserId !== null && userId !== null) {
+    db.update(pushBrowsers)
+      .set({ lastVisitAt: new Date().toISOString() })
+      .where(
+        and(
+          eq(pushBrowsers.browserId, browserId),
+          eq(pushBrowsers.userId, userId)
+        )
+      )
+      .run();
+  }
+  return {
+    setup: await readPushSetup(request, userId),
+    cookie:
+      browserId === null ? null : await browserCookie.serialize(browserId),
+  };
+}
+
+/**
+ * Stops push in this browser for everyone but the person now signed in, or for
+ * everyone if that's nobody. Call it wherever that changes. Their other
+ * browsers keep it, and it comes back here when they do.
+ */
+export async function stopPushOfOthers(
+  request: Request,
+  userId: number | null
+) {
+  const browserId = await browserIdOf(request);
+  if (browserId === null) return;
+  db.delete(pushSubscriptions)
+    .where(
+      and(
+        eq(pushSubscriptions.browserId, browserId),
+        userId === null ? undefined : ne(pushSubscriptions.userId, userId)
+      )
+    )
+    .run();
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Deletes what we know about browsers that people no longer visit. */
+export function forgetUnvisitedBrowsers(now: Date) {
+  const daysAgo = (days: number) =>
+    new Date(now.getTime() - days * DAY_MS).toISOString();
+
+  const recentVisit = db
+    .select({ id: pushBrowsers.browserId })
+    .from(pushBrowsers)
+    .where(
+      and(
+        eq(pushBrowsers.browserId, pushSubscriptions.browserId),
+        eq(pushBrowsers.userId, pushSubscriptions.userId),
+        gte(pushBrowsers.lastVisitAt, daysAgo(30))
+      )
+    );
+  db.delete(pushSubscriptions).where(notExists(recentVisit)).run();
+  db.delete(pushBrowsers)
+    .where(lt(pushBrowsers.lastVisitAt, daysAgo(365)))
+    .run();
 }
 
 /**
@@ -89,22 +201,32 @@ export async function turnPushOn(
           vapidPublicKey: keys.publicKey,
         })
         .run();
+      saveAnswer(tx, browserId, userId, PushAnswer.On);
     },
     { behavior: "immediate" }
   );
   return browserCookie.serialize(browserId);
 }
 
-/** Leaves the person's other browsers, and other people in this one, alone. */
+/**
+ * For someone who turns push off, so it won't come back by itself. Leaves the
+ * person's other browsers, and other people in this one, alone.
+ */
 export async function turnPushOff(request: Request, userId: number) {
   const browserId = await browserIdOf(request);
   if (browserId === null) return;
-  db.delete(pushSubscriptions)
-    .where(
-      and(
-        eq(pushSubscriptions.browserId, browserId),
-        eq(pushSubscriptions.userId, userId)
-      )
-    )
-    .run();
+  db.transaction(
+    (tx) => {
+      tx.delete(pushSubscriptions)
+        .where(
+          and(
+            eq(pushSubscriptions.browserId, browserId),
+            eq(pushSubscriptions.userId, userId)
+          )
+        )
+        .run();
+      saveAnswer(tx, browserId, userId, PushAnswer.Off);
+    },
+    { behavior: "immediate" }
+  );
 }

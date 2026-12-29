@@ -6,9 +6,12 @@ import {
   Scripts,
   ScrollRestoration,
   useNavigation,
+  useRouteLoaderData,
 } from "react-router";
 
 import type { Route } from "./+types/root";
+import { PushProvider } from "~/components/push-state";
+import { getCurrentUserId } from "~/lib/session";
 import "./app.css";
 
 const darkModeScript = `
@@ -36,7 +39,14 @@ export const links: Route.LinksFunction = () => [
   },
 ];
 
+/** Who is signed in, for the pages outside the app's own layout too. */
+export async function loader({ request }: Route.LoaderArgs) {
+  return { userId: await getCurrentUserId(request) };
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
+  // Missing on the page for an address that doesn't exist.
+  const root = useRouteLoaderData<typeof loader>("root");
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -47,7 +57,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
-        {children}
+        {/* Here, so that error pages have it too. */}
+        {root ? (
+          <PushProvider userId={root.userId}>{children}</PushProvider>
+        ) : (
+          children
+        )}
         <ScrollRestoration />
         <Scripts />
       </body>

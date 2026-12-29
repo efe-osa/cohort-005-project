@@ -16,6 +16,16 @@ export function whyNoPush() {
   return supported ? null : "unsupported";
 }
 
+/**
+ * One change at a time, across every tab and the service worker. Otherwise two
+ * tabs that both subscribe would undo each other, and push could come back for
+ * someone who is just signing out.
+ */
+export async function inTurn<T>(task: () => Promise<T>): Promise<T> {
+  // `public/push-sw.js` uses the same name.
+  return await navigator.locks.request("cadence-push", task);
+}
+
 /** Where this browser's pushes go now, or null if it isn't subscribed. */
 export async function currentEndpoint() {
   const registration = await navigator.serviceWorker.getRegistration();
@@ -43,6 +53,27 @@ export async function unsubscribe() {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
   const subscription = await registration.pushManager.getSubscription();
-  await subscription?.unsubscribe();
-  for (const shown of await registration.getNotifications()) shown.close();
+  try {
+    await subscription?.unsubscribe();
+  } finally {
+    for (const shown of await registration.getNotifications()) shown.close();
+  }
+}
+
+/** How long signing out may wait for the browser. */
+const LEAVE_TIMEOUT_MS = 1_000;
+
+/**
+ * The browser's step of signing out. Never fails: if it doesn't work in time,
+ * the next page finishes it.
+ */
+export async function leaveBrowser() {
+  if (whyNoPush()) return;
+  const left = inTurn(unsubscribe).catch((error: unknown) => {
+    console.error("Couldn't unsubscribe from push", error);
+  });
+  await Promise.race([
+    left,
+    new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
+  ]);
 }

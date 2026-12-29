@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Form, useLocation } from "react-router";
+import { LeaveForm } from "~/components/leave-form";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import type { UserRole } from "~/db/schema";
@@ -109,8 +110,9 @@ export function DevUI({ users, currentUser, devCountry, countryTierInfo, countri
           {open && (
             <div className="absolute bottom-full mb-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover shadow-md">
               {users.map((user) => (
-                <Form
+                <LeaveForm
                   key={user.id}
+                  stays={currentUser?.id === user.id}
                   method="post"
                   action={`/api/switch-user?redirectTo=${encodeURIComponent(location.pathname + location.search)}`}
                 >
@@ -125,7 +127,7 @@ export function DevUI({ users, currentUser, devCountry, countryTierInfo, countri
                     <span className="flex-1 truncate">{user.name}</span>
                     <RoleBadge role={user.role} />
                   </button>
-                </Form>
+                </LeaveForm>
               ))}
             </div>
           )}
