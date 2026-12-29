@@ -39,7 +39,8 @@ export function connectToKnock() {
           recipients: event.recipients.map((id) => ({ id })),
           data: { ...event.payload, event_id: event.id },
         },
-        { idempotencyKey: event.id, timeout: 10_000 }
+        // Unlike the SDK's own timeout, this covers reading the body too.
+        { idempotencyKey: event.id, signal: AbortSignal.timeout(10_000) }
       );
     },
 
@@ -67,7 +68,6 @@ export function connectToKnock() {
               trigger_data: JSON.stringify(query.having),
             }),
           },
-          // Unlike the SDK's own timeout, this covers reading the body too.
           { signal: query.signal }
         )
         // The SDK's page leaves out `meta`, which has the count.
@@ -105,6 +105,8 @@ const feedSchema = z.object({
 
 /** Safe to log: Knock's messages can repeat what was sent to it. */
 export function describeKnockError(error: unknown) {
+  // Only our own time limits break off a request.
+  if (error instanceof Knock.APIUserAbortError) return "no answer in time";
   if (error instanceof Knock.APIError) {
     // No answer: a timeout or a broken connection. The SDK wrote the message.
     if (error.status === undefined) return error.message;

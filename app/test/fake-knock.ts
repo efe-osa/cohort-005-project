@@ -45,13 +45,24 @@ export function useFakeKnock() {
   const messages: Message[] = [];
   const people = new Set<string>();
   const accepted = new Map<string, { body: string; response: unknown }>();
+  let waiting: (() => void)[] = [];
 
   const knock = {
     /**
      * `down` answers 503, and `silent` never answers. `accepts-then-breaks` does
-     * what it was asked, but the answer never arrives.
+     * what it was asked, but the answer never arrives. `stalls` does it too, but
+     * the answer starts and never ends.
      */
-    state: "up" as "up" | "down" | "silent" | "accepts-then-breaks",
+    state: "up" as "up" | "down" | "silent" | "accepts-then-breaks" | "stalls",
+    /** A person whose triggers get no answer, whatever the state. */
+    silentAbout: null as string | null,
+    /** Breaks off every request still waiting for an answer. */
+    hangUp() {
+      for (const breakOff of waiting) breakOff();
+      waiting = [];
+    },
+    /** Knock remembers an idempotency key for only 24 hours. */
+    forgetKeys: () => accepted.clear(),
     /** Every trigger received while it was up, repeats included. */
     triggers: [] as Trigger[],
     /** The body of every request received, as it was sent. */
@@ -89,6 +100,13 @@ export function useFakeKnock() {
     );
     reads.push({ recipient, at: now });
     return knock.limitsReads && recent.length >= 5;
+  }
+
+  function neverAnswer(signal: AbortSignal | null | undefined) {
+    return new Promise<Response>((_, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      waiting.push(() => reject(new TypeError("fetch failed")));
+    });
   }
 
   function trigger(workflow: string, body: string, key: string | null) {
@@ -188,6 +206,9 @@ export function useFakeKnock() {
 
     const body = await request.text();
     if (body) knock.sent.push(body);
+    if (knock.silentAbout !== null && body.includes(knock.silentAbout)) {
+      return neverAnswer(init?.signal);
+    }
 
     const triggered = /^\/v1\/workflows\/([^/]+)\/trigger$/.exec(url.pathname);
     if (request.method === "POST" && triggered) {
@@ -214,6 +235,7 @@ export function useFakeKnock() {
     "fetch",
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const response = await answer(input, init);
+      if (knock.state === "stalls") return neverEnds(response, init?.signal);
       if (knock.state !== "accepts-then-breaks") return response;
       throw new TypeError("fetch failed");
     }
@@ -233,8 +255,12 @@ function failure(status: number, code: string) {
   return json({ code, message: code, status, type: "fake" }, status);
 }
 
-function neverAnswer(signal: AbortSignal | null | undefined) {
-  return new Promise<Response>((_, reject) => {
-    signal?.addEventListener("abort", () => reject(signal.reason));
+/** The same answer, with a body that never arrives. */
+function neverEnds(response: Response, signal: AbortSignal | null | undefined) {
+  const body = new ReadableStream({
+    start(controller) {
+      signal?.addEventListener("abort", () => controller.error(signal.reason));
+    },
   });
+  return new Response(body, response);
 }
