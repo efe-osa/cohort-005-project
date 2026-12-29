@@ -141,6 +141,13 @@
       "when": 1798567230150,
       "tag": "0019_natural_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798567554711,
+      "tag": "0020_modern_tomorrow_man",
+      "breakpoints": true
     }
   ]
 }

@@ -36,6 +36,15 @@ function check(what: string, passed: boolean) {
   if (!passed) failures++;
 }
 
+/** Looks every 10 seconds, for up to 12 minutes. */
+async function feedEmpties() {
+  for (let tries = 0; tries < 72; tries++) {
+    if ((await read(recipient)).entries.length === 0) return true;
+    await sleep(10_000);
+  }
+  return false;
+}
+
 try {
   for (const workflow of Object.values(NotificationType)) {
     const event = {
@@ -85,6 +94,31 @@ try {
     "asking for unseen ones leaves out the rest",
     unseen.entries.length === 0
   );
+
+  // What cleaning up after someone relies on. This also removes the made-up
+  // person.
+  await knock.deletePerson(recipient);
+  console.log("       Deleting the person. Knock says it can take 10 minutes.");
+  check("deleting a person empties their feed", await feedEmpties());
+  await knock.deletePerson(recipient);
+  check("deleting them again does no harm", true);
+
+  const late = uniqueId();
+  await knock.send({
+    id: late,
+    workflow: NotificationType.NewReply,
+    recipients: [recipient],
+    emailAddress: null,
+    payload: { area: "Learning", occurred_at: new Date().toISOString() },
+  });
+  await sleep(5_000);
+  const { entries } = await read(recipient);
+  check(
+    "a late event brings back only itself",
+    entries.length === 1 && entries[0].data?.event_id === late
+  );
+  await knock.deletePerson(recipient);
+  check("a second deletion empties the feed again", await feedEmpties());
 } catch (error) {
   check(`Knock answered: ${describeKnockError(error)}`, false);
 }

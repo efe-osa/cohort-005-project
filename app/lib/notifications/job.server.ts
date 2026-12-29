@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, users } from "~/db/schema";
 import { sendAlerts } from "./alerts.server";
+import { deletePeopleAtKnock } from "./clean-up.server";
 import { definitions } from "./definitions.server";
 import {
   checkDeliveries,
@@ -37,7 +38,11 @@ const EVENTS_PER_RUN = 50;
 export async function runJob({ now }: { now: Date }) {
   // First, so that nothing is pushed to them in this run.
   forgetUnvisitedBrowsers(now);
-  await Promise.all([sendDueEvents(now), checkDeliveries(now)]);
+  await Promise.all([
+    sendDueEvents(now),
+    checkDeliveries(now),
+    deletePeopleAtKnock(now),
+  ]);
   reportProblems(now);
   // Side by side, so that a run takes no longer than two slow answers.
   await Promise.all([sendPushes(now), sendAlerts(now)]);
