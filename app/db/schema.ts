@@ -51,6 +51,10 @@ export enum TeamMemberRole {
 /** One per Notification. Also the key of its workflow at Knock. */
 export enum NotificationType {
   NewReply = "new-reply",
+  NewDiscussion = "new-discussion",
+  CourseStatusChanged = "course-status-changed",
+  SeatClaimed = "seat-claimed",
+  RoleChanged = "role-changed",
 }
 
 export enum OutboxStatus {

@@ -7,7 +7,15 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router";
-import { Bell, Reply, type LucideIcon } from "lucide-react";
+import {
+  Bell,
+  BookOpen,
+  MessageSquare,
+  Reply,
+  Ticket,
+  UserCog,
+  type LucideIcon,
+} from "lucide-react";
 import { Popover } from "radix-ui";
 import { NotificationType } from "~/db/schema";
 import type {
@@ -19,6 +27,10 @@ import { cn, formatRelativeTime } from "~/lib/utils";
 
 const icons: Record<NotificationType, LucideIcon> = {
   [NotificationType.NewReply]: Reply,
+  [NotificationType.NewDiscussion]: MessageSquare,
+  [NotificationType.CourseStatusChanged]: BookOpen,
+  [NotificationType.SeatClaimed]: Ticket,
+  [NotificationType.RoleChanged]: UserCog,
 };
 
 // ─── State ───

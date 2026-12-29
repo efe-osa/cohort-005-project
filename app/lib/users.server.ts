@@ -1,17 +1,40 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
-import { users, type UserRole } from "~/db/schema";
+import { NotificationType, users, type UserRole } from "~/db/schema";
+import { saveEvent } from "~/lib/notifications/outbox.server";
 
-/** The caller checks that the person making the change is a Platform Admin. */
-export function updateUserRole(userId: number, role: UserRole) {
+/** The caller checks that `changedBy` is a Platform Admin. */
+export function updateUserRole(
+  userId: number,
+  role: UserRole,
+  changedBy: number
+) {
   return db.transaction(
-    (tx) =>
-      tx
+    (tx) => {
+      const before = tx
+        .select({ role: users.role })
+        .from(users)
+        .where(eq(users.id, userId))
+        .get();
+
+      const user = tx
         .update(users)
         .set({ role })
         .where(eq(users.id, userId))
         .returning()
-        .get(),
+        .get();
+
+      if (before && before.role !== role) {
+        saveEvent(tx, NotificationType.RoleChanged, {
+          references: { role },
+          recipients: [userId],
+          causedBy: changedBy,
+          occurredAt: new Date().toISOString(),
+        });
+      }
+
+      return user;
+    },
     { behavior: "immediate" }
   );
 }

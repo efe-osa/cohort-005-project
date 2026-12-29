@@ -132,7 +132,11 @@ export async function action({ request }: Route.ActionArgs) {
   const { intent } = parsed.data;
 
   if (intent === "update-status") {
-    updateCourseStatus(parsed.data.courseId, parsed.data.status);
+    updateCourseStatus(
+      parsed.data.courseId,
+      parsed.data.status,
+      currentUserId
+    );
     return { success: true };
   }
 

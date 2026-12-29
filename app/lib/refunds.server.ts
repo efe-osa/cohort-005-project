@@ -91,7 +91,8 @@ function getCourseUsage(userId: number, courseId: number) {
 }
 
 /** A purchase with no Seats at all is not a Team Licence. */
-function getSeatCounts(purchaseId: number) {
+/** All the Seats in the Team Licence bought with this purchase. */
+export function getSeatCounts(purchaseId: number) {
   const seats = db
     .select({ total: count(), claimed: count(coupons.redeemedByUserId) })
     .from(coupons)
