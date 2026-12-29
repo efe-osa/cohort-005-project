@@ -127,13 +127,6 @@
       "when": 1798566486606,
       "tag": "0017_lovely_blue_marvel",
       "breakpoints": true
-    },
-    {
-      "idx": 18,
-      "version": "6",
-      "when": 1798566807698,
-      "tag": "0018_crazy_oracle",
-      "breakpoints": true
     }
   ]
 }

@@ -104,6 +104,7 @@ async function learnersBrowser(
   return browser;
 }
 
+/** What the browser is told about push on the Learner's next page. */
 async function setup(browser: Browser) {
   return pushRoute.loader(
     await routeArgs({
@@ -113,6 +114,14 @@ async function setup(browser: Browser) {
       cookie: browser.cookie,
     })
   );
+}
+
+/** Subscribes the same browser again, as its next page does. */
+async function subscribeAgain(browser: Browser) {
+  const again = push.newBrowser(browser.service);
+  again.cookie = browser.cookie;
+  await turnOn(again);
+  return again;
 }
 
 /** The instructor replies to the Learner's Discussion. */
@@ -271,7 +280,8 @@ describe("a browser the service has forgotten", () => {
     push.answers.google = { status };
     await runAt(start);
 
-    expect(await setup(gone)).toMatchObject({ endpoint: null });
+    // It's told to subscribe again without asking.
+    expect(await setup(gone)).toMatchObject({ endpoint: null, wanted: true });
     expect(await setup(working)).not.toMatchObject({ endpoint: null });
 
     push.requests.length = 0;
@@ -279,10 +289,43 @@ describe("a browser the service has forgotten", () => {
     await runBetween(start + MINUTE, start + HOUR, 5 * MINUTE);
     expect(push.requests).toEqual(["web.push.apple.com"]);
     expect(resend.emails).toEqual([]);
+
+    push.answers = {};
+    const again = await subscribeAgain(gone);
+    await reply(start + 2 * HOUR);
+    await runAt(start + 2 * HOUR);
+    expect(again.received).toHaveLength(1);
+  });
+
+  it("doesn't come back if the person had turned push off", async () => {
+    const browser = await learnersBrowser();
+    await reply();
+    push.answers.google = { status: 410 };
+    await runAt(start);
+    await postPush(browser, { intent: "turn-off" });
+    expect(await setup(browser)).toMatchObject({ wanted: false });
   });
 });
 
 describe("our keys changing", () => {
+  it("has each browser subscribe again on the person's next page", async () => {
+    const browser = await learnersBrowser();
+    const oldKey = process.env.VAPID_PUBLIC_KEY;
+    push.changeKeys();
+
+    const told = await setup(browser);
+    expect(told).toMatchObject({ endpoint: null, wanted: true });
+    expect(told).not.toMatchObject({ publicKey: oldKey });
+
+    const again = await subscribeAgain(browser);
+    expect(await setup(again)).toMatchObject({
+      endpoint: again.subscription.endpoint,
+    });
+    await reply();
+    await runAt(start);
+    expect(again.received).toHaveLength(1);
+  });
+
   it("drops the pushes waiting for browsers with the old key", async () => {
     await learnersBrowser();
     await reply();

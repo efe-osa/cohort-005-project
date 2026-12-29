@@ -146,7 +146,9 @@ Cadence sends push itself, to browsers on desktop and Android. It needs a pair o
 2. Put both lines in `.env`, then restart the server.
 3. Turn push on in **Settings**, under Notifications.
 
-Make a separate pair for each environment, and back up production's in a password manager. Change them only if the private key leaks or is lost: a browser that subscribed with the old key gets no more push until it subscribes again.
+Make a separate pair for each environment, and back up production's in a password manager. Change them only if the private key leaks or is lost: a browser that subscribed with the old key gets no more push until the person next opens Cadence there. It then subscribes again by itself.
+
+A push that a service doesn't take is tried again for up to 24 hours. The developer is alerted if a service rejects our keys or the push itself, or if no push has got through for an hour.
 
 Push works only over HTTPS or on `localhost`. The push services are given `APP_URL` as the address to contact about problems, or this repo's address if that isn't `https`.
 
