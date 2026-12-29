@@ -1,7 +1,13 @@
 import { inArray } from "drizzle-orm";
 import type { db } from "~/db";
-import { outboxEvents, users, type NotificationType } from "~/db/schema";
+import {
+  outboxEvents,
+  users,
+  type EmailType,
+  type NotificationType,
+} from "~/db/schema";
 import { definitions, type ReferencesOf } from "./definitions.server";
+import type { EmailContent } from "./email.server";
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -49,6 +55,31 @@ export function saveEvent<Type extends NotificationType>(
       recipients: recipients.map(({ knockId }) => knockId),
       occurredAt: event.occurredAt,
       nextTryAt: event.occurredAt,
+    })
+    .run();
+}
+
+/**
+ * Saves an email for the background job to send, like `saveEvent`. Knock keeps
+ * the address on the person's profile, so give it nothing else about them.
+ */
+export function saveEmail(
+  tx: Transaction,
+  type: EmailType,
+  email: {
+    to: { knockId: string; address: string };
+    content: EmailContent;
+    occurredAt: string;
+  }
+) {
+  tx.insert(outboxEvents)
+    .values({
+      type,
+      payload: { ...email.content, occurred_at: email.occurredAt },
+      recipients: [email.to.knockId],
+      emailAddress: email.to.address,
+      occurredAt: email.occurredAt,
+      nextTryAt: email.occurredAt,
     })
     .run();
 }

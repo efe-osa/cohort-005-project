@@ -2,6 +2,12 @@ import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, users } from "~/db/schema";
 import { definitions } from "./definitions.server";
+import {
+  EMAIL_WORKFLOW,
+  isEmail,
+  logUnsentEmail,
+  mayReceiveEmail,
+} from "./email.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
@@ -49,13 +55,28 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
       .where(eq(outboxEvents.id, event.id))
       .run();
 
+  // Checked before every try, so that Knock never sees an address that isn't
+  // allowed. Nothing is kept: this isn't a failure, and it holds a reason.
+  if (event.emailAddress !== null && !mayReceiveEmail(event.emailAddress)) {
+    logUnsentEmail(event, "the Buyer's address isn't allowed");
+    db.delete(outboxEvents).where(eq(outboxEvents.id, event.id)).run();
+    return;
+  }
+
   const knock = connectToKnock();
   if (!knock) {
     update({ status: OutboxStatus.Skipped });
-    console.info(
-      `[notifications] Skipped ${event.type}, because Knock isn't set up here`,
-      event.payload
-    );
+    if (isEmail(event.type)) {
+      logUnsentEmail(event, "Knock isn't set up here");
+      // Skipped rows are never deleted, so nothing personal may stay in one.
+      const { refund_request_id } = event.payload;
+      update({ payload: { refund_request_id }, emailAddress: null });
+    } else {
+      console.info(
+        `[notifications] Skipped ${event.type}, because Knock isn't set up here`,
+        event.payload
+      );
+    }
     return;
   }
 
@@ -84,7 +105,11 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
   });
 
   try {
-    await knock.send({ ...event, recipients, workflow: event.type });
+    await knock.send({
+      ...event,
+      recipients,
+      workflow: isEmail(event.type) ? EMAIL_WORKFLOW : event.type,
+    });
   } catch (error) {
     console.error(
       `[notifications] Knock didn't accept ${event.type} ${event.id}: ${describeKnockError(error)}`
@@ -118,6 +143,7 @@ function deleteOldEvents(now: Date) {
 
 /** The event's recipients, without any who have lost the role it was for. */
 function currentRecipients(event: typeof outboxEvents.$inferSelect) {
+  if (isEmail(event.type)) return event.recipients;
   const { recipientRole } = definitions[event.type];
   if (!recipientRole) return event.recipients;
 

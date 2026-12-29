@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "~/db";
-import { outboxEvents, OutboxStatus } from "~/db/schema";
+import { outboxEvents, OutboxStatus, type NotificationType } from "~/db/schema";
+import { isEmail } from "./email.server";
 import {
   connectToKnock,
   describeKnockError,
@@ -10,7 +11,13 @@ import {
 const USAGE = `Usage:
   npm run notifications list            Show the events that failed
   npm run notifications resend <id>     Send one, unless Knock already has it
-  npm run notifications dismiss <id>    Delete one without sending it`;
+  npm run notifications dismiss <id>    Delete one without sending it
+
+An email first tried over 30 days ago can't be looked up in Knock. To send it
+anyway, and risk sending it twice:
+  npm run notifications -- resend <id> --force`;
+
+const KNOCK_LOG_MS = 30 * 24 * 60 * 60_000;
 
 type Result = { ok: boolean; output: string };
 
@@ -18,8 +25,12 @@ type Result = { ok: boolean; output: string };
  * What `npm run notifications` does. It only touches events the job has given
  * up on, so it is safe to run while the server is running.
  */
-export async function repairCommand(args: string[]): Promise<Result> {
-  const [action, id] = args;
+export async function repairCommand(
+  args: string[],
+  { now } = { now: new Date() }
+): Promise<Result> {
+  const force = args.includes("--force");
+  const [action, id] = args.filter((arg) => arg !== "--force");
   if (action === "list") return list();
   if (!id || (action !== "resend" && action !== "dismiss")) {
     return { ok: false, output: USAGE };
@@ -29,7 +40,11 @@ export async function repairCommand(args: string[]): Promise<Result> {
   if (!event) {
     return { ok: false, output: `No failed event has the id ${id}.` };
   }
-  if (action === "resend") return resend(event);
+  if (action === "resend") {
+    return isEmail(event.type)
+      ? resendEmail(event, { force, now })
+      : resend(event, event.type);
+  }
 
   forget(id);
   return { ok: true, output: `Dismissed ${event.type} ${id}.` };
@@ -52,9 +67,10 @@ function list(): Result {
 }
 
 async function resend(
-  event: typeof outboxEvents.$inferSelect
+  event: typeof outboxEvents.$inferSelect,
+  type: NotificationType
 ): Promise<Result> {
-  const { id, type, recipients } = event;
+  const { id, recipients } = event;
   const knock = connectToKnock();
   if (!knock) {
     const missing = missingKnockSettings().join(", ");
@@ -89,6 +105,60 @@ async function resend(
   }
   forget(id);
   return { ok: true, output: `Resent ${type} ${id}.` };
+}
+
+/**
+ * Gives the email back to the job, rather than sending it from here, so that
+ * the check of who may get real emails is made in one place.
+ */
+async function resendEmail(
+  event: typeof outboxEvents.$inferSelect,
+  { force, now }: { force: boolean; now: Date }
+): Promise<Result> {
+  const { id, type } = event;
+  const knock = connectToKnock();
+  if (!knock) {
+    const missing = missingKnockSettings().join(", ");
+    return { ok: false, output: `Knock isn't set up. Missing: ${missing}` };
+  }
+
+  let knockHasIt: boolean;
+  try {
+    knockHasIt = await knock.hasLogged(id);
+  } catch (error) {
+    return {
+      ok: false,
+      output: `Couldn't look up ${type} ${id}: ${describeKnockError(error)}. It is still in the list.`,
+    };
+  }
+  if (knockHasIt) {
+    forget(id);
+    return {
+      ok: true,
+      output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
+    };
+  }
+
+  const firstTriedAt = Date.parse(event.firstTriedAt ?? event.occurredAt);
+  if (now.getTime() - firstTriedAt >= KNOCK_LOG_MS && !force) {
+    return {
+      ok: false,
+      output: `Can't tell whether Knock already sent ${type} ${id}: it was first tried over 30 days ago, and Knock's log goes back only 30 days. Sending it could repeat it. To send it anyway: npm run notifications -- resend ${id} --force`,
+    };
+  }
+
+  db.update(outboxEvents)
+    .set({
+      status: OutboxStatus.Pending,
+      firstTriedAt: null,
+      nextTryAt: now.toISOString(),
+    })
+    .where(isFailed(id))
+    .run();
+  return {
+    ok: true,
+    output: `The server will now send ${type} ${id}, and retry it for 24 hours. If its address isn't in REFUND_EMAIL_ADDRESSES, it is only logged.`,
+  };
 }
 
 function forget(id: string) {

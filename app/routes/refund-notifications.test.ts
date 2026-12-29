@@ -5,6 +5,7 @@ import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
+import { repairCommand } from "~/lib/notifications/repair.server";
 import * as feedRoute from "./api.notifications";
 import * as reviewRoute from "./admin.refunds";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -55,7 +56,7 @@ beforeEach(() => {
   setPrice(4900);
   adminId = addUser("Ada", schema.UserRole.Admin);
   knock = useFakeKnock();
-  // Refund emails go to the server log.
+  // Emails to addresses that aren't allowed go to the server log.
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -433,8 +434,308 @@ describe("a link to one Refund Request in Settings", () => {
     const mia = addUser("Mia");
     await makeRequest(mia);
 
-    for (const search of [`?refund=${requestId}`, "?refund=x", "?refund=", ""]) {
-      expect((await openSettings(mia, search)).linkedRefundRequestId).toBeNull();
+    for (const search of [
+      `?refund=${requestId}`,
+      "?refund=x",
+      "?refund=",
+      "",
+    ]) {
+      expect(
+        (await openSettings(mia, search)).linkedRefundRequestId
+      ).toBeNull();
     }
+  });
+});
+
+describe("refund emails", () => {
+  const BUYER = "test@example.com";
+
+  beforeEach(() => {
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", BUYER);
+    vi.stubEnv("APP_URL", "https://cadence.example");
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  /** The emails Knock was asked to send, repeats included. */
+  const emailsSent = () =>
+    knock.triggers.filter(({ workflow }) => workflow === "refund-email");
+
+  const logged = () =>
+    [console.log, console.info, console.error]
+      .flatMap((method) => vi.mocked(method).mock.calls)
+      .flat()
+      .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
+      .join("\n");
+
+  it("confirm the request, with a link to it", async () => {
+    const id = await makeRequest();
+    expect(emailsSent()).toEqual([]);
+    await runJob({ now: new Date() });
+
+    const [email, ...others] = emailsSent();
+    expect(others).toEqual([]);
+    // No name: Knock would keep it on the person's profile.
+    expect(email.recipients).toEqual([
+      { id: expect.stringMatching(KNOCK_ID), email: BUYER },
+    ]);
+    expect(email.data).toMatchObject({
+      event_id: email.idempotencyKey,
+      refund_request_id: id,
+      subject: "Refund requested — Test Course",
+      link: `https://cadence.example/settings?refund=${id}`,
+    });
+    expect(email.data.text).toContain("Hi Test User,");
+    expect(email.data.text).toContain("$49.00, the amount you paid");
+    expect(email.data.text).toContain(
+      "The decision will appear in your Notifications."
+    );
+    expect(email.data.text).not.toContain("email you again");
+  });
+
+  it.each([
+    ["Approved", approve, "your refund of $49.00"],
+    ["Declined", decline, DECLINE_REASON],
+  ])("say when it's %s", async (_, decideIt, detail) => {
+    const id = await makeRequest();
+    await runJob({ now: new Date() });
+    await decideIt(id);
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toHaveLength(2);
+    expect(emailsSent()[1]).toMatchObject({
+      recipients: [{ email: BUYER }],
+      data: {
+        subject: "There's a decision on your refund request for Test Course",
+        text: expect.stringContaining(detail),
+        link: `https://cadence.example/settings?refund=${id}`,
+      },
+    });
+  });
+
+  it("aren't in the feed, and leave no address in what the feed is sent", async () => {
+    await approve(await makeRequest());
+    await runJob({ now: new Date() });
+
+    expect(await notifications(buyerId)).toMatchObject([
+      { type: "refund-request-approved" },
+    ]);
+    const others = knock.triggers.filter((t) => t.workflow !== "refund-email");
+    expect(others).toHaveLength(2);
+    expect(JSON.stringify(others)).not.toContain("@");
+  });
+
+  it("are repeated with the same key and content, and never undo a request", async () => {
+    const id = await makeRequest();
+    const now = new Date();
+    knock.state = "accepts-then-breaks";
+    await runJob({ now });
+    expect(await openRequests()).toMatchObject([{ id }]);
+
+    // What they'd say has changed since.
+    testDb.update(schema.courses).set({ title: "Renamed" }).run();
+    testDb
+      .update(schema.users)
+      .set({ email: "new@example.com" })
+      .where(eq(schema.users.id, buyerId))
+      .run();
+    knock.state = "up";
+    await runJob({ now: new Date(now.getTime() + 60_000) });
+
+    expect(emailsSent()).toHaveLength(2);
+    expect(emailsSent()[1]).toEqual(emailsSent()[0]);
+    expect(logged()).not.toContain(BUYER);
+  });
+
+  it("are saved with the change or not at all", async () => {
+    await buy(buyerId);
+    await withBrokenOutbox(() => ask(buyerId));
+    expect(await openRequests()).toEqual([]);
+    await runJob({ now: new Date() });
+    expect(emailsSent()).toEqual([]);
+  });
+
+  it.each([
+    ["is missing", undefined],
+    ["is empty", ""],
+    ["names only others", "someone@example.com, test@example.co"],
+    ['is "everyone" outside production', "everyone"],
+  ])("reach nobody if the setting %s", async (_, setting) => {
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", setting);
+    const id = await makeRequest();
+    await decline(id);
+    const now = new Date();
+    await runJob({ now });
+
+    expect(emailsSent()).toEqual([]);
+    expect(knock.sent.join()).not.toContain("@");
+    // In full, because this is development.
+    for (const part of [
+      BUYER,
+      "Refund requested — Test Course",
+      "$49.00",
+      DECLINE_REASON,
+      `/settings?refund=${id}`,
+    ]) {
+      expect(logged()).toContain(part);
+    }
+
+    // Allowing the address later doesn't send what was held back.
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", BUYER);
+    await runJob({ now: new Date(now.getTime() + 3_600_000) });
+    expect(emailsSent()).toEqual([]);
+  });
+
+  it("ignore spaces and capitals in the setting", async () => {
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", "a@b.co , Test@Example.com");
+    await makeRequest();
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toHaveLength(1);
+  });
+
+  it("log only which request and which email when held back in production", async () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", undefined);
+    const id = await makeRequest();
+    await decline(id);
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toEqual([]);
+    expect(logged()).toContain(
+      `refund-requested-email for Refund Request ${id}`
+    );
+    expect(logged()).toContain(
+      `refund-declined-email for Refund Request ${id}`
+    );
+    for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
+      expect(logged()).not.toContain(detail);
+    }
+  });
+
+  it("can go to everyone in production", async () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", "everyone");
+    await makeRequest();
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toHaveLength(1);
+  });
+
+  it("are logged in full, and skipped for good, when Knock isn't set up", async () => {
+    vi.stubEnv("KNOCK_API_KEY", undefined);
+    await makeRequest();
+    const now = new Date();
+    await runJob({ now });
+    expect(logged()).toContain("$49.00, the amount you paid");
+
+    vi.stubEnv("KNOCK_API_KEY", "sk_test_fake");
+    await runJob({ now: new Date(now.getTime() + 3_600_000) });
+    expect(emailsSent()).toEqual([]);
+  });
+
+  it("leave nothing personal behind when they aren't sent", async () => {
+    await decline(await makeRequest());
+    vi.stubEnv("KNOCK_API_KEY", undefined);
+    await runJob({ now: new Date() });
+
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", undefined);
+    const bea = addUser("Bea");
+    await makeRequest(bea);
+    await runJob({ now: new Date() });
+
+    // Skipped rows are never deleted, and show nowhere in Cadence.
+    const saved = JSON.stringify(
+      testDb.select().from(schema.outboxEvents).all()
+    );
+    for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
+      expect(saved).not.toContain(detail);
+    }
+  });
+
+  describe("that failed", () => {
+    const DAY = 24 * 60 * 60_000;
+    let start: number;
+
+    /** Fails the Buyer's confirmation. Gives the id the command lists. */
+    async function failAnEmail(state: typeof knock.state = "down") {
+      await makeRequest();
+      start = Date.now();
+      knock.state = state;
+      await runJob({ now: new Date(start) });
+      knock.state = "down";
+      await runJob({ now: new Date(start + DAY) });
+      knock.state = "up";
+      knock.forgetKeys();
+      const { output } = await repairCommand(["list"]);
+      const id = /(\w{32}).*refund-requested-email/.exec(output)?.[1];
+      if (!id) throw new Error("The email isn't listed as failed.");
+      return id;
+    }
+
+    const at = (days: number) => ({ now: new Date(start + days * DAY) });
+
+    it("are sent by the job once resent, with the same content", async () => {
+      const id = await failAnEmail();
+
+      expect(await repairCommand(["resend", id], at(2))).toMatchObject({
+        ok: true,
+      });
+      await runJob(at(2));
+
+      expect(emailsSent()).toMatchObject([
+        { idempotencyKey: id, recipients: [{ email: BUYER }] },
+      ]);
+      expect((await repairCommand(["list"])).output).not.toContain(id);
+    });
+
+    it("aren't resent if Knock has them", async () => {
+      const id = await failAnEmail("accepts-then-breaks");
+
+      const { ok, output } = await repairCommand(["resend", id], at(2));
+      await runJob(at(2));
+
+      expect(ok).toBe(true);
+      expect(output).toContain("already has");
+      expect(emailsSent()).toHaveLength(1);
+    });
+
+    it("are resent only by force once Knock's log no longer goes back that far", async () => {
+      const id = await failAnEmail("accepts-then-breaks");
+      knock.forgetMessages();
+
+      const refused = await repairCommand(["resend", id], at(31));
+      expect(refused.ok).toBe(false);
+      expect(refused.output).toContain("30 days");
+      expect(refused.output).toContain("--force");
+      await runJob(at(31));
+      expect(emailsSent()).toHaveLength(1);
+
+      expect(
+        await repairCommand(["resend", id, "--force"], at(31))
+      ).toMatchObject({ ok: true });
+      await runJob(at(31));
+      expect(emailsSent()).toHaveLength(2);
+    });
+
+    it("stay listed if Knock can't be asked, even by force", async () => {
+      const id = await failAnEmail();
+      knock.state = "down";
+
+      expect(
+        await repairCommand(["resend", id, "--force"], at(2))
+      ).toMatchObject({ ok: false });
+      expect((await repairCommand(["list"])).output).toContain(id);
+    });
+
+    it("still don't reach an address that's no longer allowed", async () => {
+      const id = await failAnEmail();
+      vi.stubEnv("REFUND_EMAIL_ADDRESSES", undefined);
+
+      await repairCommand(["resend", id], at(2));
+      await runJob(at(2));
+
+      expect(emailsSent()).toEqual([]);
+    });
   });
 });
