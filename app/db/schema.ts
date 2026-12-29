@@ -605,8 +605,8 @@ export const pushSubscriptions = sqliteTable(
 );
 
 // The types of push someone has turned off, in every browser. All start on, so
-// only these are kept. They stay if the person's role changes, in case it
-// changes back.
+// only these are kept. They stay if the person loses the role or the course
+// that shows them the switch, in case they get it back.
 export const pushTypesOff = sqliteTable(
   "push_types_off",
   {

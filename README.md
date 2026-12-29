@@ -153,7 +153,9 @@ Make a separate pair for each environment, and back up production's in a passwor
 
 Push belongs to one person in one browser. It stops there when they sign out or someone else signs in, and comes back when they return, unless they turned it off.
 
-Cadence offers push after someone starts a Discussion or makes a Refund Request, and under the bell for instructors and Platform Admins. After "Not now" it waits 30 days and asks once more. It never asks again in a browser where they chose "Block" or turned push off.
+In Settings, everyone sees a switch for each type of push they could get, and nobody is pushed a type whose switch they don't see. The two for teaching, New discussions and Course status changes, are for instructors and for anyone else who owns a course, whatever their role.
+
+Cadence offers push after someone starts a Discussion or makes a Refund Request, and under the bell for instructors, anyone else who owns a course, and Platform Admins. After "Not now" it waits 30 days and asks once more. It never asks again in a browser where they chose "Block" or turned push off.
 
 A push that a service doesn't take is tried again for up to 24 hours. The developer is alerted if a service rejects our keys or the push itself, or if no push has got through for an hour.
 

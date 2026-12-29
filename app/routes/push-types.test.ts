@@ -147,6 +147,11 @@ async function setRole(userId: number, role: schema.UserRole) {
   );
 }
 
+/** Nothing in Cadence does this yet. It's the only course. */
+function giveCourseTo(userId: number) {
+  testDb.update(schema.courses).set({ instructorId: userId }).run();
+}
+
 /** Buys the course, which also enrols them. */
 async function buy(userId: number) {
   await responseOf(
@@ -298,7 +303,49 @@ describe("the switches someone sees", () => {
     expect(await switches(learnerId)).toEqual([[PushType.Replies, false]]);
   });
 
-  it("are hidden when their role changes, and come back as they were", async () => {
+  it.each([UserRole.Admin, UserRole.Student])(
+    "include the Teaching ones for a course's owner whose role is %s",
+    async (role) => {
+      await turnOff(instructorId, PushType.NewDiscussions);
+      await setRole(instructorId, role);
+
+      expect(await switches(instructorId)).toEqual([
+        [PushType.Replies, true],
+        [PushType.NewDiscussions, false],
+        [PushType.CourseStatusChanges, true],
+        ...(role === UserRole.Admin
+          ? [[PushType.NewRefundRequests, true]]
+          : []),
+      ]);
+    }
+  );
+
+  it("include the Teaching ones for an instructor without a course", async () => {
+    giveCourseTo(adminId);
+    expect(await switches(instructorId)).toEqual([
+      [PushType.Replies, true],
+      [PushType.NewDiscussions, true],
+      [PushType.CourseStatusChanges, true],
+    ]);
+  });
+
+  it("are hidden from someone who loses their last course, and come back as they were", async () => {
+    await setRole(instructorId, UserRole.Student);
+    await turnOff(instructorId, PushType.NewDiscussions);
+
+    giveCourseTo(adminId);
+    expect(await switches(instructorId)).toEqual([[PushType.Replies, true]]);
+
+    giveCourseTo(instructorId);
+    expect(await switches(instructorId)).toEqual([
+      [PushType.Replies, true],
+      [PushType.NewDiscussions, false],
+      [PushType.CourseStatusChanges, true],
+    ]);
+  });
+
+  it("are hidden from someone without a course who loses the role, and come back as they were", async () => {
+    giveCourseTo(adminId);
     await turnOff(instructorId, PushType.NewDiscussions);
 
     await setRole(instructorId, UserRole.Student);
@@ -313,19 +360,38 @@ describe("the switches someone sees", () => {
   });
 });
 
-describe("a type whose switch someone doesn't see", () => {
-  it.each([UserRole.Admin, UserRole.Student])(
-    "isn't pushed to a course's instructor who is now a %s, but is in the feed",
-    async (role) => {
+describe.each([UserRole.Admin, UserRole.Student])(
+  "a course's owner whose role is %s",
+  (role) => {
+    let browser: Browser;
+
+    beforeEach(async () => {
       await buy(learnerId);
       await setRole(instructorId, role);
       await runJob({ now: new Date() });
-      const browser = await newBrowserOf(instructorId);
+      browser = await newBrowserOf(instructorId);
       knock.triggers.length = 0;
+    });
 
+    async function teach() {
       await comment(learnerId);
       await changeStatus("archived");
       await runJob({ now: new Date() });
+    }
+
+    it("is pushed what happens in it", async () => {
+      await teach();
+
+      expect(bodies(browser).sort()).toEqual([
+        "Test Course was changed from Published to Archived by a Platform Admin",
+        "Test User started a discussion on Closures in Test Course",
+      ]);
+    });
+
+    it("can turn both types off, and still finds them in the feed", async () => {
+      await turnOff(instructorId, PushType.NewDiscussions);
+      await turnOff(instructorId, PushType.CourseStatusChanges);
+      await teach();
 
       expect(browser.received).toEqual([]);
       const triggered = knock.triggers.map(({ workflow }) => workflow);
@@ -333,9 +399,16 @@ describe("a type whose switch someone doesn't see", () => {
         "course-status-changed",
         "new-discussion",
       ]);
-    }
-  );
-});
+    });
+
+    it("is pushed nothing about it once it's someone else's", async () => {
+      giveCourseTo(adminId);
+      await teach();
+
+      expect(browser.received).toEqual([]);
+    });
+  }
+);
 
 describe("turning a type off", () => {
   beforeEach(() => buy(learnerId));

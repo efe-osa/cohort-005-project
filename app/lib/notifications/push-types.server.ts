@@ -1,6 +1,12 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "~/db";
-import { purchases, PushType, pushTypesOff, UserRole } from "~/db/schema";
+import {
+  courses,
+  purchases,
+  PushType,
+  pushTypesOff,
+  UserRole,
+} from "~/db/schema";
 import type { Transaction } from "./outbox.server";
 import type { PushChoice } from "./push";
 
@@ -8,34 +14,24 @@ import type { PushChoice } from "./push";
 
 type Person = { id: number; role: UserRole };
 
+/** The database, inside a transaction or not. */
+type Reader = Pick<Transaction, "selectDistinct">;
+
+/**
+ * Those of these people who see a type's switch, and so may be pushed it. Takes
+ * them all at once, so that it needs at most one query.
+ */
+type Rule = <P extends Person>(reader: Reader, people: P[]) => P[];
+
 const types: (Omit<PushChoice, "on"> & {
-  /**
-   * Whether they see its switch, and so may be pushed it. Their choice is kept
-   * either way.
-   */
-  isFor(person: Person): boolean;
+  /** Someone's choice is kept even while they don't see its switch. */
+  whoSees: Rule;
 })[] = [
-  { type: PushType.Replies, area: "Learning", isFor: () => true },
-  {
-    type: PushType.RefundDecisions,
-    area: "Purchases",
-    isFor: ({ id }) => hasBoughtSomething(id),
-  },
-  {
-    type: PushType.NewDiscussions,
-    area: "Teaching",
-    isFor: ({ role }) => role === UserRole.Instructor,
-  },
-  {
-    type: PushType.CourseStatusChanges,
-    area: "Teaching",
-    isFor: ({ role }) => role === UserRole.Instructor,
-  },
-  {
-    type: PushType.NewRefundRequests,
-    area: "Platform",
-    isFor: ({ role }) => role === UserRole.Admin,
-  },
+  { type: PushType.Replies, area: "Learning", whoSees: (_, people) => people },
+  { type: PushType.RefundDecisions, area: "Purchases", whoSees: buyers },
+  { type: PushType.NewDiscussions, area: "Teaching", whoSees: teachers },
+  { type: PushType.CourseStatusChanges, area: "Teaching", whoSees: teachers },
+  { type: PushType.NewRefundRequests, area: "Platform", whoSees: admins },
 ];
 
 /** The types this person could receive, in the order their switches are shown. */
@@ -47,7 +43,7 @@ export function readPushChoices(person: Person): PushChoice[] {
     .all()
     .map(({ type }) => type);
   return types
-    .filter(({ isFor }) => isFor(person))
+    .filter(({ whoSees }) => whoSees(db, [person]).length > 0)
     .map(({ type, area }) => ({ type, area, on: !off.includes(type) }));
 }
 
@@ -67,8 +63,7 @@ export function choosePushType(userId: number, type: PushType, on: boolean) {
 
 /**
  * Those of these people who have the type on. Someone who doesn't see its switch
- * counts as off, because they couldn't turn it off. A course's instructor can
- * have lost that role.
+ * counts as off, because they couldn't turn it off.
  */
 export function whoHasTypeOn<P extends Person>(
   tx: Transaction,
@@ -81,24 +76,43 @@ export function whoHasTypeOn<P extends Person>(
     .where(
       and(
         eq(pushTypesOff.type, type),
-        inArray(
-          pushTypesOff.userId,
-          people.map(({ id }) => id)
-        )
+        inArray(pushTypesOff.userId, idsOf(people))
       )
     )
     .all()
     .map(({ userId }) => userId);
-  const isFor = types.find((shown) => shown.type === type)?.isFor;
-  return people.filter((person) => isFor?.(person) && !off.includes(person.id));
+  const seeing =
+    types.find((shown) => shown.type === type)?.whoSees(tx, people) ?? [];
+  return seeing.filter(({ id }) => !off.includes(id));
 }
 
-function hasBoughtSomething(userId: number) {
-  const purchase = db
-    .select({ id: purchases.id })
+/** Anyone who has bought something. */
+function buyers<P extends Person>(reader: Reader, people: P[]) {
+  const found = reader
+    .selectDistinct({ id: purchases.userId })
     .from(purchases)
-    .where(eq(purchases.userId, userId))
-    .limit(1)
-    .get();
-  return purchase !== undefined;
+    .where(inArray(purchases.userId, idsOf(people)))
+    .all();
+  return people.filter(({ id }) => found.some((buyer) => buyer.id === id));
+}
+
+/** Instructors, and anyone else who owns a course, whatever their role. */
+function teachers<P extends Person>(reader: Reader, people: P[]) {
+  const owners = reader
+    .selectDistinct({ id: courses.instructorId })
+    .from(courses)
+    .where(inArray(courses.instructorId, idsOf(people)))
+    .all();
+  return people.filter(
+    ({ id, role }) =>
+      role === UserRole.Instructor || owners.some((owner) => owner.id === id)
+  );
+}
+
+function admins<P extends Person>(_: Reader, people: P[]) {
+  return people.filter(({ role }) => role === UserRole.Admin);
+}
+
+function idsOf(people: Person[]) {
+  return people.map(({ id }) => id);
 }
