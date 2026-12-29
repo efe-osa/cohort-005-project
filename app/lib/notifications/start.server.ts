@@ -2,13 +2,14 @@ import { missingAlertSettings } from "./alerts.server";
 import { missingEmailSettings } from "./email.server";
 import { startJob } from "./job.server";
 import { missingKnockSettings } from "./knock.server";
+import { missingPushSettings } from "./push-services.server";
 
 /**
  * Called once, as the server starts. Production refuses to start without its
  * keys, because Notifications would otherwise go missing unnoticed.
  */
 export function startNotifications() {
-  const missing = missingKnockSettings();
+  const missing = [...missingKnockSettings(), ...missingPushSettings()];
   // Development only logs its alerts, and its emails link to itself.
   if (!import.meta.env.DEV) {
     missing.push(...missingEmailSettings(), ...missingAlertSettings());

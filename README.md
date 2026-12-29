@@ -29,7 +29,7 @@ This course is written for Opus-level models. Budget for it:
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) v22+ (ships with npm v10+). This repo uses **npm**, not pnpm.
+- [Node.js](https://nodejs.org/) v22.22 or later (ships with npm v10+). `.nvmrc` has the version we use, so `nvm install` gets it. This repo uses **npm**, not pnpm.
 - [git](https://git-scm.com/)
 - A GitHub account and the [GitHub CLI](https://cli.github.com/) (`gh`), logged in: run `gh auth status` to check, or `gh auth login` to sign in
 - [jq](https://jqlang.org/download/), which some of the course scripts need
@@ -39,7 +39,7 @@ This course is written for Opus-level models. Budget for it:
 Quick check:
 
 ```bash
-node --version   # v22 or later
+node --version   # v22.22 or later
 git --version
 gh auth status
 jq --version
@@ -96,6 +96,7 @@ You don't need these yet, but you'll be asked for them along the way. Both have 
 | `npm run db:generate`        | Generate a migration from the schema         |
 | `npm run db:migrate`         | Run database migrations                      |
 | `npm run db:seed`            | Reseed the database (drops and recreates it) |
+| `npm run push:keys`          | Make a pair of keys for push                 |
 | `npm run knock:push`         | Send the Knock workflows to Development      |
 | `npm run knock:promote`      | Promote them from Development to Production  |
 | `npm run knock:check`        | Check that Knock still behaves as we expect  |
@@ -136,6 +137,18 @@ In production the server emails the developer through Resend, not Knock, and log
 To set it up, create an API key with **Sending access** in Resend, and on the production server set it as `RESEND_API_KEY` and your address as `ALERT_EMAIL_ADDRESS`. Until Cadence has a domain, that must be the Resend account's own address. With a domain, set `ALERT_EMAIL_FROM` too, such as `Cadence <alerts@your-domain>`.
 
 If Resend doesn't take an alert, the server retries it for 24 hours. If the whole server is down, no alert goes out.
+
+### Push
+
+Cadence sends push itself, to browsers on desktop and Android. It needs a pair of VAPID keys. Without them push is off in development, where Settings says it isn't set up, and production refuses to start.
+
+1. `npm run push:keys` prints a pair. It saves nothing.
+2. Put both lines in `.env`, then restart the server.
+3. Turn push on in **Settings**, under Notifications.
+
+Make a separate pair for each environment, and back up production's in a password manager. Change them only if the private key leaks or is lost: a browser that subscribed with the old key gets no more push until it subscribes again.
+
+Push works only over HTTPS or on `localhost`. The push services are given `APP_URL` as the address to contact about problems, or this repo's address if that isn't `https`.
 
 ### Changing the workflows
 

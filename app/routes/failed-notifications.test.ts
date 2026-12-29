@@ -131,7 +131,7 @@ describe("retrying", () => {
     await replyTo(addLearner("Ada").id);
     knock.state = "down";
     const triedAt: number[] = [];
-    for (let time = start + 1_000; time < start + 2 * HOUR; time += 10_000) {
+    for (let time = start + 1_000; time < start + 2 * HOUR; time += 5_000) {
       errors.mockClear();
       await runJob({ now: new Date(time) });
       if (errors.mock.calls.length > 0) triedAt.push(time);

@@ -20,6 +20,7 @@ import {
   rejectionBy,
 } from "./knock.server";
 import { reportProblems } from "./problems.server";
+import { savePushes, sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
 // Sent side by side, so that an event Knock is slow to answer can't hold up the
@@ -28,14 +29,15 @@ import { givesUpAt, nextTryAfter } from "./retries.server";
 const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends the events that are due, and tells the
- * developer about any that keep failing. Tests call this themselves, with their
- * own clock.
+ * One run of the background job: sends the events that are due, then the pushes
+ * of those that Knock accepted, and tells the developer about any events that
+ * keep failing. Tests call this themselves, with their own clock.
  */
 export async function runJob({ now }: { now: Date }) {
   await Promise.all([sendDueEvents(now), checkDeliveries(now)]);
   reportProblems(now);
-  await sendAlerts(now);
+  // Side by side, so that a run takes no longer than two slow answers.
+  await Promise.all([sendPushes(now), sendAlerts(now)]);
   deleteOldEvents(now);
 }
 
@@ -138,13 +140,25 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     );
     return;
   }
-  update({
-    status: OutboxStatus.Accepted,
-    acceptedAt: now.toISOString(),
-    lastError: null,
-    rejection: null,
-    ...(isEmail(event.type) && { checkDeliveryAt: nextDeliveryCheck(now) }),
-  });
+  // Together, so that a crash can't lose the pushes of an accepted event.
+  db.transaction(
+    (tx) => {
+      tx.update(outboxEvents)
+        .set({
+          status: OutboxStatus.Accepted,
+          acceptedAt: now.toISOString(),
+          lastError: null,
+          rejection: null,
+          ...(isEmail(event.type) && {
+            checkDeliveryAt: nextDeliveryCheck(now),
+          }),
+        })
+        .where(eq(outboxEvents.id, event.id))
+        .run();
+      savePushes(tx, { ...event, recipients });
+    },
+    { behavior: "immediate" }
+  );
 }
 
 const DAY_MS = 24 * 60 * 60_000;
