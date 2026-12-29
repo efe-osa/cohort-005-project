@@ -55,6 +55,8 @@ export default [
   route("api/logout", "routes/api.logout.ts"),
   route("api/notifications", "routes/api.notifications.ts"),
   route("api/notifications/older", "routes/api.notifications.older.ts"),
+  route("api/push", "routes/api.push.ts"),
+  route("push/:eventId", "routes/push.$eventId.ts"),
   route("api/video-tracking", "routes/api.video-tracking.ts"),
   route("api/set-dev-country", "routes/api.set-dev-country.ts"),
 ] satisfies RouteConfig;

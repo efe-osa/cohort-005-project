@@ -11,7 +11,8 @@ function cookieFrom(setCookie: string) {
  * The arguments React Router gives a loader or an action, for a request from
  * the given user. Pass `search` for a query string, `form` to make it a POST,
  * `country` to choose where the user is, and `inApp` for a request made by moving
- * around the app rather than by loading a page.
+ * around the app rather than by loading a page. `cookie` is anything else the
+ * browser holds, as "name=value".
  */
 export async function routeArgs<
   Pattern extends string,
@@ -24,6 +25,7 @@ export async function routeArgs<
   form?: Record<string, string>;
   country?: string;
   inApp?: boolean;
+  cookie?: string;
 }) {
   const path = input.pattern.replace(
     /:(\w+)/g,
@@ -46,6 +48,11 @@ export async function routeArgs<
         await setDevCountry(new Request(url, { headers }), input.country)
       )
     );
+  }
+
+  if (input.cookie) {
+    const cookies = [headers.get("Cookie"), input.cookie];
+    headers.set("Cookie", cookies.filter(Boolean).join("; "));
   }
 
   // React Router normalises `url` but passes the request as it came.
