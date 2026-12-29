@@ -60,4 +60,5 @@ export default [
   route("push/:eventId", "routes/push.$eventId.ts"),
   route("api/video-tracking", "routes/api.video-tracking.ts"),
   route("api/set-dev-country", "routes/api.set-dev-country.ts"),
+  route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;

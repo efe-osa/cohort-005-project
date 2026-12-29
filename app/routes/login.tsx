@@ -2,6 +2,7 @@ import { Form, Link, useActionData, useNavigation, useSearchParams } from "react
 import { redirect, data } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/login";
+import { stopPushOfOthers } from "~/lib/notifications/subscriptions.server";
 import { setCurrentUserId, getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 import { Button } from "~/components/ui/button";
@@ -64,6 +65,7 @@ export async function action({ request, url }: Route.ActionArgs) {
   const redirectTo = url.searchParams.get("redirectTo");
   const destination = redirectTo && redirectTo.startsWith("/") ? redirectTo : "/courses";
 
+  await stopPushOfOthers(request, user.id);
   const cookie = await setCurrentUserId(request, user.id);
   throw redirect(destination, {
     headers: { "Set-Cookie": cookie },

@@ -27,10 +27,10 @@ self.addEventListener("notificationclick", (e) => {
   if (e.action === "seen") {
     // The server refuses anyone but the recipient, and it stays unseen.
     e.waitUntil(
-      fetch("/api/notifications", {
-        method: "POST",
-        body: new URLSearchParams({ intent: "mark-seen", id: event }),
-      })
+      Promise.all([
+        post("/api/notifications", { intent: "mark-seen", id: event }),
+        leaveIfNotTheirs(),
+      ])
     );
     return;
   }
@@ -38,3 +38,30 @@ self.addEventListener("notificationclick", (e) => {
   // a new tab, so nobody loses what they were writing in another.
   e.waitUntil(self.clients.openWindow(`/push/${encodeURIComponent(event)}`));
 });
+
+function post(address, form) {
+  return fetch(address, { method: "POST", body: new URLSearchParams(form) });
+}
+
+/**
+ * Unsubscribes this browser unless it belongs to whoever is signed in now. For
+ * the button, which opens no page that would do it.
+ */
+function leaveIfNotTheirs() {
+  // The same name as in app/lib/notifications/push-browser.ts.
+  return navigator.locks.request("cadence-push", async () => {
+    const subscription = await self.registration.pushManager.getSubscription();
+    const response = await post("/api/push", { intent: "visit" });
+    if (!response.ok) return;
+    const { endpoint } = await response.json();
+    if (endpoint && endpoint === subscription?.endpoint) return;
+
+    try {
+      await subscription?.unsubscribe();
+    } finally {
+      for (const shown of await self.registration.getNotifications()) {
+        shown.close();
+      }
+    }
+  });
+}

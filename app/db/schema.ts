@@ -531,8 +531,34 @@ export const developerAlerts = sqliteTable("developer_alerts", {
 
 // ─── Push ───
 
+export enum PushAnswer {
+  On = "on",
+  /** Turned off in Settings. */
+  Off = "off",
+}
+
+// What someone last chose about push in one browser. Kept when they sign out,
+// so that push comes back when they do, and deleted 12 months after their last
+// visit there. The browser's id is a random one from a cookie.
+export const pushBrowsers = sqliteTable(
+  "push_browsers",
+  {
+    browserId: text("browser_id").notNull(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    answer: text("answer").notNull().$type<PushAnswer>(),
+    lastVisitAt: text("last_visit_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.browserId, table.userId] }),
+    index("push_browsers_user_idx").on(table.userId),
+  ]
+);
+
 // Where to send push for someone in one browser. A row exists only while they
-// have push on there. The browser's id is a random one from a cookie.
+// have push on there and are signed in, as far as we know. It always has a row
+// in `push_browsers` too, and goes 30 days after the last visit.
 export const pushSubscriptions = sqliteTable(
   "push_subscriptions",
   {

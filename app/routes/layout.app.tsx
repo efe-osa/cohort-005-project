@@ -2,14 +2,12 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { IconStrip } from "~/components/icon-strip";
 import { NotificationFeedProvider } from "~/components/notification-state";
-import { PushProvider } from "~/components/push-state";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
 import { getDevUIData } from "~/lib/dev-ui.server";
 import { tabInAddress } from "~/lib/notifications/feed";
 import { readFeed } from "~/lib/notifications/feed.server";
-import { readPushChoices } from "~/lib/notifications/push-types.server";
 import { getCurrentUserId } from "~/lib/session";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "~/db";
@@ -223,8 +221,6 @@ export async function loader({ request, url }: Route.LoaderArgs) {
       : null,
     recentCourses,
     feed: currentUser ? await getFirstFeed(request, url, currentUser.id) : null,
-    // From here, so that the switches work in a browser that can't have push.
-    pushChoices: currentUser ? readPushChoices(currentUser) : [],
     devUI: await getDevUIData(request),
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
   };
@@ -234,7 +230,6 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   const {
     currentUser,
     feed,
-    pushChoices,
     recentCourses,
     devUI,
     isTeamAdmin: userIsTeamAdmin,
@@ -267,7 +262,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   if (!currentUser) return page;
   return (
     <NotificationFeedProvider key={currentUser.id} initial={feed}>
-      <PushProvider choices={pushChoices}>{page}</PushProvider>
+      {page}
     </NotificationFeedProvider>
   );
 }
