@@ -260,7 +260,7 @@ export function FeedTabs({ className }: { className?: string }) {
   const tabs = state?.feed?.status === "ready" ? state.feed.tabs : [];
   const hasTabs = tabs.length > 0;
 
-  // On a phone the open tab can be past the edge, for example after a reload.
+  // The open tab can be past the edge, for example after a reload.
   useEffect(() => {
     const element = row.current;
     if (!element) return;
@@ -277,7 +277,7 @@ export function FeedTabs({ className }: { className?: string }) {
       role="group"
       aria-label="Filter by area"
       className={cn(
-        "flex border-b max-md:overflow-x-auto max-md:[scrollbar-width:none]",
+        "flex overflow-x-auto border-b [scrollbar-width:thin] max-md:[scrollbar-width:none]",
         className
       )}
     >
@@ -288,7 +288,7 @@ export function FeedTabs({ className }: { className?: string }) {
           aria-pressed={tab === state.tab}
           onClick={() => state.chooseTab(tab)}
           className={cn(
-            "-mb-px border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap max-md:mb-0 max-md:min-h-11 max-md:shrink-0 max-md:px-3",
+            "shrink-0 border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap max-md:min-h-11 max-md:px-3",
             tab === state.tab
               ? "border-primary"
               : "border-transparent text-muted-foreground hover:text-foreground"
