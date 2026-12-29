@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useFetcher } from "react-router";
+import { useFetcher, useLocation } from "react-router";
 import { toast } from "sonner";
 import { MessageSquare, Pencil, Reply, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -28,6 +28,34 @@ export type RenderedComment = {
   };
   replies: RenderedComment[];
 };
+
+function commentElementId(commentId: number) {
+  return `comment-${commentId}`;
+}
+
+/** Scrolls to the comment a link asked for, and briefly highlights it. */
+function useLinkedComment(linkedCommentId: number | null) {
+  // Changes on every navigation, so following the same link again works too.
+  const { key } = useLocation();
+
+  useEffect(() => {
+    if (linkedCommentId === null) return;
+
+    const element = document.getElementById(commentElementId(linkedCommentId));
+    if (!element) return;
+
+    element.scrollIntoView({ block: "start" });
+    const highlight = element.animate(
+      [
+        { backgroundColor: "var(--linked-comment)" },
+        { backgroundColor: "var(--linked-comment)", offset: 0.6 },
+        { backgroundColor: "transparent" },
+      ],
+      { duration: 2500 }
+    );
+    return () => highlight.cancel();
+  }, [linkedCommentId, key]);
+}
 
 function AuthorBadge({ label }: { label: string }) {
   return (
@@ -99,7 +127,7 @@ function CommentForm({
         aria-label={placeholder}
       />
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 max-md:flex-wrap">
         <Button type="submit" size="sm" disabled={submitting || empty || tooLong}>
           {submitting ? "Posting..." : submitLabel}
         </Button>
@@ -151,7 +179,7 @@ function CommentActions({
   if (!canEdit && !canDelete && !canReply) return null;
 
   return (
-    <div className="mt-2 flex items-center gap-1">
+    <div className="mt-2 flex items-center gap-1 max-md:flex-wrap">
       {canReply && (
         <Button variant="ghost" size="sm" onClick={onReply}>
           <Reply className="mr-1 size-3.5" />
@@ -225,7 +253,10 @@ function CommentItem({
   }
 
   return (
-    <div className={cn("py-3", isReply && "border-l pl-4")}>
+    <div
+      id={commentElementId(comment.id)}
+      className={cn("scroll-mt-6 py-3", isReply && "border-l pl-4")}
+    >
       <div className="flex items-start gap-3">
         <UserAvatar
           name={comment.author.name}
@@ -268,7 +299,7 @@ function CommentItem({
             </div>
           ) : (
             <div
-              className="prose prose-sm prose-neutral dark:prose-invert mt-1 max-w-none"
+              className="prose prose-sm prose-neutral dark:prose-invert mt-1 max-w-none max-md:prose-table:block max-md:prose-table:overflow-x-auto max-md:prose-table:wrap-normal"
               dangerouslySetInnerHTML={{ __html: comment.bodyHtml }}
             />
           )}
@@ -323,7 +354,7 @@ function Replies({
   if (comment.replies.length === 0) return null;
 
   return (
-    <div className="ml-11 mt-1 space-y-1">
+    <div className="ml-11 mt-1 space-y-1 max-md:ml-4">
       {comment.replies.map((reply) => (
         <CommentItem
           key={reply.id}
@@ -340,21 +371,26 @@ function Replies({
 
 export function CommentThread({
   comments,
+  linkedCommentId,
   currentUserId,
   canModerate,
   canPost,
   instructorName,
 }: {
   comments: RenderedComment[];
+  /** The comment to open at, when the page was reached through its link. */
+  linkedCommentId: number | null;
   currentUserId: number | null;
   /** Owning instructor or admin — may delete anyone's comment. */
   canModerate: boolean;
   canPost: boolean;
   instructorName: string;
 }) {
+  useLinkedComment(linkedCommentId);
+
   return (
     <Card className="mb-8">
-      <CardContent className="p-6">
+      <CardContent className="p-6 max-md:p-3">
         <div className="mb-4 flex items-center gap-2">
           <MessageSquare className="size-5 text-primary" />
           <h2 className="text-xl font-semibold">Questions &amp; Discussion</h2>

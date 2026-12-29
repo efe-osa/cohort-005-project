@@ -329,6 +329,47 @@ export function listRefundRequests() {
 }
 
 /**
+ * Makes a Refund Request, and confirms it to the Buyer by email. Throws if the
+ * purchase isn't eligible. The caller checks that the purchase is the Buyer's.
+ */
+export function makeRefundRequest(
+  purchase: Purchase,
+  buyer: { name: string; email: string },
+  course: { title: string },
+  reason: string
+) {
+  db.transaction(
+    (tx) => {
+      // Checked in the same transaction as the insert, or a double submit could
+      // make two Open requests.
+      const eligibility = getRefundEligibility(purchase);
+
+      if (!eligibility.eligible) {
+        throw data(eligibility.message, { status: eligibility.status });
+      }
+
+      tx.insert(refundRequests)
+        .values({ purchaseId: purchase.id, reason })
+        .run();
+    },
+    { behavior: "immediate" }
+  );
+
+  sendEmail({
+    to: buyer.email,
+    subject: `Refund requested — ${course.title}`,
+    lines: [
+      `Hi ${buyer.name},`,
+      "",
+      `We have your refund request for "${course.title}".`,
+      `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
+      "",
+      "Our team reviews every refund request by hand. You do not need to do anything else — we will email you again once it has been reviewed.",
+    ],
+  });
+}
+
+/**
  * A Buyer's own requests, for Settings. Open ones first in the order they were
  * made, then the decided ones, latest decision first. Leaves out who decided.
  */

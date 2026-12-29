@@ -735,6 +735,19 @@ describe("Refund Eligibility", () => {
     });
   });
 
+  it("makes one Open request when the form is submitted twice at once", async () => {
+    await buy(base.user.id);
+
+    const results = await Promise.all([
+      requestRefund(base.user.id),
+      requestRefund(base.user.id),
+    ]);
+
+    expect(results.map(({ status }) => status).sort()).toEqual([302, 409]);
+    expect((await review(adminId)).open).toHaveLength(1);
+    expect(emails()).toHaveLength(1);
+  });
+
   it("offers and accepts a request only under half the lessons", async () => {
     await buy(base.user.id);
     completeLessons(base.user.id, 1);
