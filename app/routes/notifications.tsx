@@ -41,10 +41,10 @@ export default function Notifications() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-6 lg:p-8">
+    <div className="mx-auto max-w-3xl p-6 max-md:p-4 lg:p-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-3xl font-bold">Notifications</h1>
-        <MarkAllSeen className="h-8 rounded-md border px-3 text-sm font-medium hover:bg-accent" />
+        <MarkAllSeen className="h-8 rounded-md border px-3 text-sm font-medium hover:bg-accent max-md:h-11" />
       </div>
       <FeedTabs className="mb-6" />
       {/* Days depend on the time zone, which the server doesn't know. */}
