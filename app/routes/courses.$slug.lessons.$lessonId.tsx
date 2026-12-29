@@ -60,11 +60,15 @@ import { data, isRouteErrorResponse } from "react-router";
 import { z } from "zod";
 import { COUNTRIES } from "~/lib/ppp";
 import { parseFormData, parseParams } from "~/lib/validation";
+import { signInMessage } from "~/lib/sign-in-message";
 
 const lessonParamsSchema = z.object({
   slug: z.string().min(1),
   lessonId: z.coerce.number().int(),
 });
+
+// See commentLink. Coerced, so the parameter can be missing or nonsense.
+const linkedCommentSchema = z.coerce.number().int().positive();
 
 const markCompleteSchema = z.object({
   intent: z.literal("mark-complete"),
@@ -372,6 +376,19 @@ function getLessonThread(lessonId: number): ThreadComment[] {
 
   // A deleted question with no replies left has nothing worth showing.
   return topLevel.filter((c) => !c.deleted || c.replies.length > 0);
+}
+
+/** The comment a link asked for, or null if the thread doesn't show it. */
+function findLinkedCommentId(url: string, thread: RenderedComment[]) {
+  const parsed = linkedCommentSchema.safeParse(
+    new URL(url).searchParams.get("comment")
+  );
+  if (!parsed.success) return null;
+
+  const linked = thread
+    .flatMap((comment) => [comment, ...comment.replies])
+    .find((comment) => comment.id === parsed.data && !comment.deleted);
+  return linked?.id ?? null;
 }
 
 function updateComment(commentId: number, userId: number, body: string) {
@@ -803,6 +820,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    linkedCommentId: findLinkedCommentId(request.url, comments),
     canViewContent,
     canModerate: access.isStaff,
     instructorName: instructor?.name ?? "your instructor",
@@ -967,6 +985,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     pppBlockedCountry,
     pppPurchaseCountry,
     comments,
+    linkedCommentId,
     canViewContent,
     canModerate,
     instructorName,
@@ -1191,6 +1210,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           {canViewContent && (
             <CommentThread
               comments={comments}
+              linkedCommentId={linkedCommentId}
               currentUserId={currentUserId}
               canModerate={canModerate}
               canPost
@@ -1634,7 +1654,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else {
       title = `Error ${error.status}`;
       message = typeof error.data === "string" ? error.data : error.statusText;

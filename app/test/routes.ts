@@ -9,8 +9,8 @@ function cookieFrom(setCookie: string) {
 
 /**
  * The arguments React Router gives a loader or an action, for a request from
- * the given user. Pass `form` to make it a POST, and `country` to choose where
- * the user is.
+ * the given user. Pass `search` for a query string, `form` to make it a POST, and
+ * `country` to choose where the user is.
  */
 export async function routeArgs<
   Pattern extends string,
@@ -19,6 +19,7 @@ export async function routeArgs<
   pattern: Pattern;
   params: Params;
   userId: number | null;
+  search?: string;
   form?: Record<string, string>;
   country?: string;
 }) {
@@ -27,6 +28,7 @@ export async function routeArgs<
     (_, name: string) => input.params[name] ?? ""
   );
   const url = new URL(path, ORIGIN);
+  url.search = input.search ?? "";
 
   const headers = new Headers();
   if (input.userId !== null) {

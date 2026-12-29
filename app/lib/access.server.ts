@@ -14,6 +14,7 @@ import {
 import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { checkPppAccess } from "~/lib/ppp";
+import { signInMessage } from "~/lib/sign-in-message";
 
 function getUserById(id: number) {
   return db.select().from(users).where(eq(users.id, id)).get();
@@ -171,7 +172,7 @@ export async function getAccess(
 export async function requireUserId(request: Request): Promise<number> {
   const userId = await getCurrentUserId(request);
   if (!userId) {
-    throw data("Select a user from the DevUI panel.", { status: 401 });
+    throw data(signInMessage(), { status: 401 });
   }
   return userId;
 }
@@ -187,7 +188,7 @@ export async function requireContentAccess(
   const access = await getAccess(request, courseId);
 
   if (!access.userId) {
-    throw data("Select a user from the DevUI panel.", { status: 401 });
+    throw data(signInMessage(), { status: 401 });
   }
 
   if (!access.canViewContent) {
@@ -207,7 +208,7 @@ export async function requireStaff(
   const access = await getAccess(request, courseId);
 
   if (!access.userId) {
-    throw data("Select a user from the DevUI panel.", { status: 401 });
+    throw data(signInMessage(), { status: 401 });
   }
 
   if (!access.isStaff) {

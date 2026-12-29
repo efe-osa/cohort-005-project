@@ -19,6 +19,7 @@ import {
 } from "~/lib/comments.server";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
 import { parseFormData } from "~/lib/validation";
+import { signInMessage } from "~/lib/sign-in-message";
 import { db } from "~/db";
 import {
   comments,
@@ -360,7 +361,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else if (error.status === 403) {
       title = "Not allowed";
       message =

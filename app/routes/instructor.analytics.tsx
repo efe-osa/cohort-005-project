@@ -47,6 +47,7 @@ import {
   rangeStart,
 } from "~/lib/analytics";
 import { countryName } from "~/lib/ppp";
+import { signInMessage } from "~/lib/sign-in-message";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import {
@@ -1916,7 +1917,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else if (error.status === 403) {
       title = "Not allowed";
       message =
