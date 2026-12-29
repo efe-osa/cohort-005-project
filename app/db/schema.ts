@@ -51,6 +51,9 @@ export enum TeamMemberRole {
 /** One per Notification. Also the key of its workflow at Knock. */
 export enum NotificationType {
   NewReply = "new-reply",
+  NewRefundRequest = "new-refund-request",
+  RefundRequestApproved = "refund-request-approved",
+  RefundRequestDeclined = "refund-request-declined",
 }
 
 export enum OutboxStatus {

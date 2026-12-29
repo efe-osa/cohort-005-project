@@ -15,8 +15,12 @@ import {
   users,
   videoWatchEvents,
   LessonProgressStatus,
+  NotificationType,
   RefundRequestStatus,
+  UserRole,
 } from "~/db/schema";
+import { saveEvent, type Transaction } from "~/lib/notifications/outbox.server";
+import { knockIdOf } from "~/lib/users.server";
 import { formatPrice } from "~/lib/utils";
 
 // ─── Email ───
@@ -348,9 +352,26 @@ export function makeRefundRequest(
         throw data(eligibility.message, { status: eligibility.status });
       }
 
-      tx.insert(refundRequests)
+      const request = tx
+        .insert(refundRequests)
         .values({ purchaseId: purchase.id, reason })
-        .run();
+        .returning()
+        .get();
+
+      const platformAdmins = tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.role, UserRole.Admin))
+        .all();
+      saveEvent(tx, NotificationType.NewRefundRequest, {
+        references: {
+          buyer_id: knockIdOf(purchase.userId),
+          refund_request_id: request.id,
+        },
+        recipients: platformAdmins.map(({ id }) => id),
+        causedBy: purchase.userId,
+        occurredAt: request.requestedAt,
+      });
     },
     { behavior: "immediate" }
   );
@@ -429,6 +450,25 @@ function getDecidableRequest(requestId: number, adminId: number) {
   return request;
 }
 
+function notifyOfDecision(
+  tx: Transaction,
+  type:
+    | NotificationType.RefundRequestApproved
+    | NotificationType.RefundRequestDeclined,
+  decision: {
+    request: { id: number; buyerId: number };
+    adminId: number;
+    decidedAt: string;
+  }
+) {
+  saveEvent(tx, type, {
+    references: { refund_request_id: decision.request.id },
+    recipients: [decision.request.buyerId],
+    causedBy: decision.adminId,
+    occurredAt: decision.decidedAt,
+  });
+}
+
 /**
  * Approves the request, creates its Refund, and takes back what the purchase
  * gave: the Unclaimed Seats of a Team Licence, or the Buyer's own access.
@@ -479,6 +519,12 @@ export function approveRefundRequest(requestId: number, adminId: number) {
           .run();
       }
 
+      notifyOfDecision(tx, NotificationType.RefundRequestApproved, {
+        request,
+        adminId,
+        decidedAt: now,
+      });
+
       return { request, isTeamLicence };
     },
     { behavior: "immediate" }
@@ -508,16 +554,23 @@ export function declineRefundRequest(
   const request = db.transaction(
     (tx) => {
       const request = getDecidableRequest(requestId, adminId);
+      const now = new Date().toISOString();
 
       tx.update(refundRequests)
         .set({
           status: RefundRequestStatus.Declined,
-          decidedAt: new Date().toISOString(),
+          decidedAt: now,
           decidedByUserId: adminId,
           declineReason,
         })
         .where(eq(refundRequests.id, requestId))
         .run();
+
+      notifyOfDecision(tx, NotificationType.RefundRequestDeclined, {
+        request,
+        adminId,
+        decidedAt: now,
+      });
 
       return request;
     },
