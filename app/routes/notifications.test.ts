@@ -1,5 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateVAPIDKeys } from "web-push";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -458,6 +459,20 @@ describe("sending events", () => {
   });
 });
 
+type VapidKeys = ReturnType<typeof generateVAPIDKeys>;
+
+/** Every setting that production needs, besides Knock's. */
+function setUpProduction() {
+  const keys = generateVAPIDKeys();
+  vi.stubEnv("DEV", false);
+  vi.stubEnv("VAPID_PUBLIC_KEY", keys.publicKey);
+  vi.stubEnv("VAPID_PRIVATE_KEY", keys.privateKey);
+  vi.stubEnv("RESEND_API_KEY", "re_fake");
+  vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
+  vi.stubEnv("APP_URL", "https://cadence.example");
+  return keys;
+}
+
 describe("starting the server", () => {
   it.each([
     "KNOCK_API_KEY",
@@ -468,15 +483,59 @@ describe("starting the server", () => {
     "ALERT_EMAIL_ADDRESS",
     "APP_URL",
   ])("is refused in production without %s", (name) => {
-    vi.stubEnv("DEV", false);
-    vi.stubEnv("VAPID_PUBLIC_KEY", "public");
-    vi.stubEnv("VAPID_PRIVATE_KEY", "private");
-    vi.stubEnv("RESEND_API_KEY", "re_fake");
-    vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
-    vi.stubEnv("APP_URL", "https://cadence.example");
+    setUpProduction();
     vi.stubEnv(name, undefined);
 
     expect(() => startNotifications()).toThrow(name);
+  });
+
+  it.each([
+    ["https://cadence.example"],
+    ["https://cadence.example:8443/"],
+    // For a production build that runs on the developer's own computer.
+    ["http://localhost:3000"],
+  ])("works in production with APP_URL=%s", (address) => {
+    setUpProduction();
+    vi.stubEnv("APP_URL", address);
+
+    expect(() => startNotifications()()).not.toThrow();
+  });
+
+  it.each([
+    ["cadence.example"],
+    ["cadence.example:443"],
+    ["localhost:3000"],
+    ["http://cadence.example"],
+    ["mailto:hello@cadence.example"],
+  ])("is refused in production with APP_URL=%s", (address) => {
+    setUpProduction();
+    vi.stubEnv("APP_URL", address);
+
+    expect(() => startNotifications()()).toThrow("APP_URL");
+  });
+
+  it.each<[string, (keys: VapidKeys) => Partial<VapidKeys>]>([
+    [
+      "a cut-off private key",
+      (k) => ({ privateKey: k.privateKey.slice(0, -3) }),
+    ],
+    [
+      "a private key with a newline",
+      (k) => ({ privateKey: `${k.privateKey}\n` }),
+    ],
+    ["a padded private key", (k) => ({ privateKey: `${k.privateKey}=` })],
+    ["a cut-off public key", (k) => ({ publicKey: k.publicKey.slice(0, -3) })],
+    [
+      "keys from two pairs",
+      () => ({ publicKey: generateVAPIDKeys().publicKey }),
+    ],
+  ])("is refused in production with %s for push", (_, change) => {
+    const keys = setUpProduction();
+    const { publicKey, privateKey } = { ...keys, ...change(keys) };
+    vi.stubEnv("VAPID_PUBLIC_KEY", publicKey);
+    vi.stubEnv("VAPID_PRIVATE_KEY", privateKey);
+
+    expect(() => startNotifications()()).toThrow("VAPID_PRIVATE_KEY");
   });
 
   it("runs one job, however often development reloads the code", async () => {

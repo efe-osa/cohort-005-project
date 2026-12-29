@@ -8,6 +8,7 @@ import {
   describeKnockError,
   missingKnockSettings,
 } from "./knock.server";
+import { acceptEvent } from "./outbox.server";
 
 const USAGE = `Usage:
   npm run notifications list            Show the events that failed
@@ -44,10 +45,10 @@ export async function repairCommand(
   if (action === "resend") {
     return isEmail(event.type)
       ? resendEmail(event, { force, now })
-      : resend(event, event.type);
+      : resend(event, event.type, now);
   }
 
-  forget(id);
+  db.delete(outboxEvents).where(isFailed(id)).run();
   return { ok: true, output: `Dismissed ${event.type} ${id}.` };
 }
 
@@ -69,7 +70,8 @@ function list(): Result {
 
 async function resend(
   event: typeof outboxEvents.$inferSelect,
-  type: NotificationType
+  type: NotificationType,
+  now: Date
 ): Promise<Result> {
   const { id, recipients } = event;
   const knock = connectToKnock();
@@ -88,7 +90,9 @@ async function resend(
         signal: AbortSignal.timeout(10_000),
       });
       if (entries.length > 0) {
-        forget(id);
+        // Its pushes are saved only once Knock is known to have it, so none has
+        // been sent yet. Knock took it at one of the tries, not now.
+        acceptEvent(event, new Date(event.firstTriedAt ?? now));
         return {
           ok: true,
           output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
@@ -104,7 +108,7 @@ async function resend(
       output: `Couldn't resend ${type} ${id}: ${describeKnockError(error)}. It is still in the list.`,
     };
   }
-  forget(id);
+  acceptEvent(event, now);
   return { ok: true, output: `Resent ${type} ${id}.` };
 }
 
@@ -180,10 +184,6 @@ async function resendEmail(
     ok: true,
     output: `The server will now send ${type} ${id}, and retry it for 24 hours. If its address isn't in REFUND_EMAIL_ADDRESSES, it is only logged.`,
   };
-}
-
-function forget(id: string) {
-  db.delete(outboxEvents).where(isFailed(id)).run();
 }
 
 function isFailed(id: string) {

@@ -357,6 +357,10 @@ export function NotificationRow({
   const state = useNotificationFeed();
   const Icon = icons[item.type];
 
+  function see() {
+    if (!item.seen) void state?.markSeen(item.id);
+  }
+
   async function tick() {
     if (await state?.markSeen(item.id)) return;
     toast.error("That didn't work. Try again.");
@@ -367,8 +371,12 @@ export function NotificationRow({
       <Link
         to={item.link}
         onClick={() => {
-          if (!item.seen) void state?.markSeen(item.id);
+          see();
           onOpen?.();
+        }}
+        // The middle button opens a new tab, and doesn't count as a click.
+        onAuxClick={(event) => {
+          if (event.button === 1) see();
         }}
         className="group flex gap-3 py-3 pr-12 pl-4 text-sm hover:bg-accent"
       >

@@ -116,7 +116,7 @@ To set it up, copy `.env.example` to `.env` and fill it in, then restart the dev
 
 Knock sends the three refund emails through a [Resend](https://resend.com/) channel, whose key must be `resend`. Create it in Knock's dashboard under **Channels and sources**, and give each environment its Resend API key and sender address there.
 
-Only the addresses in `REFUND_EMAIL_ADDRESSES` get real emails. Any other email is logged and never leaves Cadence, and production's log leaves out what it said. Until Cadence has a domain, Resend delivers only to the address of the Resend account's owner, from `onboarding@resend.dev`. Production also needs `APP_URL`; `.env.example` explains it.
+Only the addresses in `REFUND_EMAIL_ADDRESSES` get real emails. Any other email is logged and never leaves Cadence, and production's log leaves out what it said. Until Cadence has a domain, Resend delivers only to the address of the Resend account's owner, from `onboarding@resend.dev`. Production also needs `APP_URL`, which must start with `https://`; `.env.example` explains it.
 
 Every 5 minutes the server asks Knock which emails weren't delivered. The refund review screen shows "Email not delivered" on those requests, and on any whose email Knock never accepted. Knock hears about bounces only through Resend's webhook. Once Cadence has a domain and it is verified in Resend, turn it on for each environment:
 
@@ -141,7 +141,7 @@ If Resend doesn't take an alert, the server retries it for 24 hours. If the whol
 
 ### Push
 
-Cadence sends push itself, to browsers on desktop and Android. It needs a pair of VAPID keys. Without them push is off in development, where Settings says it isn't set up, and production refuses to start.
+Cadence sends push itself, to browsers on desktop and Android. It needs a pair of VAPID keys. Without them push is off in development, where Settings says it isn't set up, and production refuses to start, as it does if the two keys don't belong together.
 
 1. `npm run push:keys` prints a pair. It saves nothing.
 2. Put both lines in `.env`, then restart the server.
@@ -171,7 +171,7 @@ The workflows live in `knock/`. Never edit them in Knock's dashboard. After chan
 If Knock doesn't accept an event, the server retries it for 24 hours, then gives up and logs it. To repair one, run these on the server, in the folder that holds `data.db`. The server can stay up.
 
 - `npm run notifications list` shows the events that failed.
-- `npm run notifications resend <id>` looks for the event in Knock and sends it only if it isn't there.
+- `npm run notifications resend <id>` looks for the event in Knock and sends it only if it isn't there. Either way, the server then sends its pushes, unless they are too old by now.
 - `npm run notifications dismiss <id>` deletes it without sending it.
 
 A failed refund email is handed back to the server, which sends it. Knock can look up an email for only 30 days, so an older one might have been sent already. The command says so and does nothing, unless you add `--force`: `npm run notifications -- resend <id> --force`.

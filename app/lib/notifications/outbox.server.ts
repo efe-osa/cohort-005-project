@@ -1,14 +1,17 @@
-import { inArray } from "drizzle-orm";
-import type { db } from "~/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { db } from "~/db";
 import {
   outboxEvents,
+  OutboxStatus,
   users,
   type EmailType,
   type NotificationType,
 } from "~/db/schema";
 import { definitions, type ReferencesOf } from "./definitions.server";
-import type { EmailContent } from "./email.server";
+import { nextDeliveryCheck } from "./deliveries.server";
+import { isEmail, type EmailContent } from "./email.server";
 import { whoHasTypeOn } from "./push-types.server";
+import { savePushes } from "./pushes.server";
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -32,7 +35,7 @@ export function saveEvent<Type extends NotificationType>(
   }
 ) {
   const recipients = tx
-    .select({ id: users.id, knockId: users.knockId })
+    .select({ id: users.id, knockId: users.knockId, role: users.role })
     .from(users)
     .where(
       inArray(
@@ -86,4 +89,41 @@ export function saveEmail(
       nextTryAt: email.occurredAt,
     })
     .run();
+}
+
+/**
+ * Marks an event that Knock has, and saves its pushes for the job to send.
+ * Together, so that a crash can't lose them. `event` is as it was last read: if
+ * it has another status by now, nothing happens, so its pushes are saved once.
+ */
+export function acceptEvent(
+  event: typeof outboxEvents.$inferSelect,
+  acceptedAt: Date
+) {
+  db.transaction(
+    (tx) => {
+      const { changes } = tx
+        .update(outboxEvents)
+        .set({
+          status: OutboxStatus.Accepted,
+          acceptedAt: acceptedAt.toISOString(),
+          lastError: null,
+          rejection: null,
+          gaveUpAt: null,
+          reportedAt: null,
+          ...(isEmail(event.type) && {
+            checkDeliveryAt: nextDeliveryCheck(acceptedAt),
+          }),
+        })
+        .where(
+          and(
+            eq(outboxEvents.id, event.id),
+            eq(outboxEvents.status, event.status)
+          )
+        )
+        .run();
+      if (changes > 0) savePushes(tx, event);
+    },
+    { behavior: "immediate" }
+  );
 }

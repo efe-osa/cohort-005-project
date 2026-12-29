@@ -17,17 +17,34 @@ export type EmailContent = {
 
 const DEVELOPMENT_URL = "http://localhost:5173";
 
-/** Cadence's own address, for links that are opened from outside it. */
-export function absoluteUrl(path: string) {
-  const site = process.env.APP_URL;
-  return new URL(path, site && URL.canParse(site) ? site : DEVELOPMENT_URL)
-    .href;
+/**
+ * Null if the setting is missing or isn't a web address. Being readable isn't
+ * enough: "localhost:3000" is read as a scheme, and no link can be made from it.
+ */
+function siteAddress() {
+  const { APP_URL } = process.env;
+  if (!APP_URL || !URL.canParse(APP_URL)) return null;
+  const site = new URL(APP_URL);
+  return ["https:", "http:"].includes(site.protocol) ? site : null;
 }
 
-/** What production can't send email without. An unreadable address counts. */
+/** Cadence's own address, for links that are opened from outside it. */
+export function absoluteUrl(path: string) {
+  return new URL(path, siteAddress() ?? DEVELOPMENT_URL).href;
+}
+
+/** What production can't send email without. */
 export function missingEmailSettings() {
-  const { APP_URL } = process.env;
-  return APP_URL && URL.canParse(APP_URL) ? [] : ["APP_URL"];
+  return process.env.APP_URL ? [] : ["APP_URL"];
+}
+
+/** Production is on https, unless its build is run on a developer's computer. */
+export function invalidEmailSettings() {
+  if (!process.env.APP_URL) return [];
+  const site = siteAddress();
+  return site?.protocol === "https:" || site?.hostname === "localhost"
+    ? []
+    : ["APP_URL, which must start with https://"];
 }
 
 export function isEmail(type: string): type is EmailType {

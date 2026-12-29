@@ -4,11 +4,7 @@ import { outboxEvents, OutboxStatus, users } from "~/db/schema";
 import { sendAlerts } from "./alerts.server";
 import { deletePeopleAtKnock } from "./clean-up.server";
 import { definitions } from "./definitions.server";
-import {
-  checkDeliveries,
-  nextDeliveryCheck,
-  showAsUndelivered,
-} from "./deliveries.server";
+import { checkDeliveries, showAsUndelivered } from "./deliveries.server";
 import {
   EMAIL_WORKFLOW,
   isEmail,
@@ -20,9 +16,10 @@ import {
   describeKnockError,
   rejectionBy,
 } from "./knock.server";
+import { acceptEvent } from "./outbox.server";
 import { prepareOnce } from "./prepared.server";
 import { reportProblems } from "./problems.server";
-import { savePushes, sendPushes } from "./pushes.server";
+import { sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 import { forgetUnvisitedBrowsers } from "./subscriptions.server";
 
@@ -153,25 +150,7 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     );
     return;
   }
-  // Together, so that a crash can't lose the pushes of an accepted event.
-  db.transaction(
-    (tx) => {
-      tx.update(outboxEvents)
-        .set({
-          status: OutboxStatus.Accepted,
-          acceptedAt: now.toISOString(),
-          lastError: null,
-          rejection: null,
-          ...(isEmail(event.type) && {
-            checkDeliveryAt: nextDeliveryCheck(now),
-          }),
-        })
-        .where(eq(outboxEvents.id, event.id))
-        .run();
-      savePushes(tx, { ...event, recipients });
-    },
-    { behavior: "immediate" }
-  );
+  acceptEvent({ ...event, recipients }, now);
 }
 
 const DAY_MS = 24 * 60 * 60_000;

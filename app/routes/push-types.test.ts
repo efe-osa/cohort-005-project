@@ -322,6 +322,30 @@ describe("the switches someone sees", () => {
   });
 });
 
+describe("a type whose switch someone doesn't see", () => {
+  it.each([UserRole.Admin, UserRole.Student])(
+    "isn't pushed to a course's instructor who is now a %s, but is in the feed",
+    async (role) => {
+      await buy(learnerId);
+      await setRole(instructorId, role);
+      await runJob({ now: new Date() });
+      const browser = await newBrowserOf(instructorId);
+      knock.triggers.length = 0;
+
+      await comment(learnerId);
+      await changeStatus("archived");
+      await runJob({ now: new Date() });
+
+      expect(browser.received).toEqual([]);
+      const triggered = knock.triggers.map(({ workflow }) => workflow);
+      expect(triggered.sort()).toEqual([
+        "course-status-changed",
+        "new-discussion",
+      ]);
+    }
+  );
+});
+
 describe("turning a type off", () => {
   beforeEach(() => buy(learnerId));
 

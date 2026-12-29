@@ -468,6 +468,14 @@ describe("refund emails", () => {
       .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
       .join("\n");
 
+  it("don't stop the request if development's address for links is wrong", async () => {
+    vi.stubEnv("APP_URL", "localhost:3000");
+    await makeRequest();
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toHaveLength(1);
+  });
+
   it("confirm the request, with a link to it", async () => {
     const id = await makeRequest();
     expect(emailsSent()).toEqual([]);
