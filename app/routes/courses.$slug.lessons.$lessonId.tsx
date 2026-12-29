@@ -1007,7 +1007,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-6">
-        <div className="max-w-md text-center">
+        <div className="max-w-md text-center max-md:min-w-0 max-md:wrap-anywhere">
           <ShieldAlert className="mx-auto mb-4 size-16 text-amber-500" />
           <h1 className="mb-3 text-2xl font-bold">Access Restricted</h1>
           <p className="mb-4 text-muted-foreground">
@@ -1044,7 +1044,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
         enrolled={enrolled}
       />
 
-      <div className="flex-1 p-6 lg:p-8">
+      <div className="flex-1 p-6 max-md:min-w-0 max-md:p-4 max-md:wrap-anywhere lg:p-8 max-md:[&_svg]:shrink-0">
         {/* Breadcrumb */}
         <nav className="mb-6 text-sm text-muted-foreground">
           <Link to="/courses" className="hover:text-foreground">
@@ -1071,7 +1071,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
         <div className="mx-auto max-w-4xl">
           {/* Lesson Title */}
           <h1 className="mb-2 text-3xl font-bold">{lesson.title}</h1>
-          <div className="mb-6 flex items-center gap-3">
+          <div className="mb-6 flex items-center gap-3 max-md:flex-wrap">
             {lesson.durationMinutes && (
               <div className="flex items-center gap-1 text-sm text-muted-foreground">
                 <Clock className="size-4" />
@@ -1110,7 +1110,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           {/* Lesson Content */}
           {contentHtml && (
             <div
-              className="prose prose-neutral dark:prose-invert mb-8 max-w-none"
+              className="prose prose-neutral dark:prose-invert mb-8 max-w-none max-md:prose-table:block max-md:prose-table:overflow-x-auto max-md:prose-table:wrap-normal"
               dangerouslySetInnerHTML={{ __html: contentHtml }}
             />
           )}
@@ -1138,7 +1138,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           {enrolled && currentUserId && (
             <div className="mb-8">
               {isCompleted ? (
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 max-md:flex-wrap">
                   <div className="flex items-center gap-2 text-green-600">
                     <CheckCircle2 className="size-5" />
                     <span className="font-medium">Lesson completed</span>
@@ -1147,7 +1147,11 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
                     <Link
                       to={`/courses/${course.slug}/lessons/${nextLesson.id}`}
                     >
-                      <Button variant="outline" size="sm">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="max-md:h-auto max-md:min-h-8 max-md:max-w-full max-md:whitespace-normal max-md:py-1"
+                      >
                         Up next: {nextLesson.title}
                         <ChevronRight className="ml-1 size-4" />
                       </Button>
@@ -1157,7 +1161,10 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
               ) : nextLesson ? (
                 <fetcher.Form method="post">
                   <input type="hidden" name="intent" value="mark-complete" />
-                  <Button disabled={isMarking}>
+                  <Button
+                    disabled={isMarking}
+                    className="max-md:h-auto max-md:min-h-9 max-md:max-w-full max-md:whitespace-normal"
+                  >
                     {isMarking ? (
                       "Completing..."
                     ) : (
@@ -1192,11 +1199,11 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           )}
 
           {/* Prev/Next Navigation */}
-          <div className="flex items-center justify-between border-t pt-6">
+          <div className="flex items-center justify-between border-t pt-6 max-md:gap-4">
             {prevLesson ? (
               <Link
                 to={`/courses/${course.slug}/lessons/${prevLesson.id}`}
-                className="flex items-center gap-2 text-sm hover:text-foreground text-muted-foreground"
+                className="flex items-center gap-2 text-sm hover:text-foreground text-muted-foreground max-md:flex-1"
               >
                 <ChevronLeft className="size-4" />
                 <div>
@@ -1213,7 +1220,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             {nextLesson ? (
               <Link
                 to={`/courses/${course.slug}/lessons/${nextLesson.id}`}
-                className="flex items-center gap-2 text-right text-sm hover:text-foreground text-muted-foreground"
+                className="flex items-center gap-2 text-right text-sm hover:text-foreground text-muted-foreground max-md:flex-1 max-md:justify-end"
               >
                 <div>
                   <div className="text-xs text-muted-foreground">Next</div>
@@ -1226,7 +1233,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             ) : (
               <Link
                 to={`/courses/${course.slug}`}
-                className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+                className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground max-md:flex-1 max-md:justify-end"
               >
                 <div>
                   <div className="text-xs text-muted-foreground">Back to</div>
@@ -1429,7 +1436,7 @@ function QuizSection({
   if (showResult) {
     return (
       <Card className="mb-8">
-        <CardContent className="p-6">
+        <CardContent className="p-6 max-md:p-3">
           <div className="mb-4 flex items-center gap-2">
             <HelpCircle className="size-5 text-primary" />
             <h2 className="text-xl font-semibold">{quiz.title}</h2>
@@ -1467,7 +1474,7 @@ function QuizSection({
                 (r) => r.questionId === question.id
               );
               return (
-                <div key={question.id} className="rounded-lg border p-4">
+                <div key={question.id} className="rounded-lg border p-4 max-md:p-3">
                   <div className="mb-2 flex items-start gap-2">
                     {result?.correct ? (
                       <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-green-600" />
@@ -1525,9 +1532,9 @@ function QuizSection({
   if (!showQuiz && bestAttempt?.passed) {
     return (
       <Card className="mb-8">
-        <CardContent className="p-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+        <CardContent className="p-6 max-md:p-3">
+          <div className="flex items-center justify-between max-md:flex-wrap max-md:gap-3">
+            <div className="flex items-center gap-2 max-md:flex-wrap">
               <Trophy className="size-5 text-green-600" />
               <span className="font-medium">{quiz.title}</span>
               <span className="text-sm text-muted-foreground">
@@ -1550,7 +1557,7 @@ function QuizSection({
 
   return (
     <Card className="mb-8">
-      <CardContent className="p-6">
+      <CardContent className="p-6 max-md:p-3">
         <div className="mb-4 flex items-center gap-2">
           <HelpCircle className="size-5 text-primary" />
           <h2 className="text-xl font-semibold">{quiz.title}</h2>
@@ -1566,7 +1573,7 @@ function QuizSection({
 
           <div className="space-y-6">
             {quiz.questions.map((question, qIndex) => (
-              <div key={question.id} className="rounded-lg border p-4">
+              <div key={question.id} className="rounded-lg border p-4 max-md:p-3">
                 <p className="mb-3 font-medium">
                   {qIndex + 1}. {question.questionText}
                 </p>
@@ -1574,7 +1581,7 @@ function QuizSection({
                   {question.options.map((option) => (
                     <label
                       key={option.id}
-                      className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 hover:bg-muted"
+                      className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 hover:bg-muted max-md:gap-2 max-md:px-0"
                     >
                       <input
                         type="radio"
@@ -1587,7 +1594,7 @@ function QuizSection({
                             [question.id]: option.id,
                           }))
                         }
-                        className="size-4 accent-primary"
+                        className="size-4 accent-primary max-md:shrink-0"
                       />
                       <span className="text-sm">{option.optionText}</span>
                     </label>
@@ -1636,11 +1643,11 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
 
   return (
     <div className="flex min-h-[50vh] items-center justify-center p-6">
-      <div className="text-center">
+      <div className="text-center max-md:min-w-0 max-md:wrap-anywhere">
         <AlertTriangle className="mx-auto mb-4 size-12 text-muted-foreground" />
         <h1 className="mb-2 text-2xl font-bold">{title}</h1>
         <p className="mb-6 text-muted-foreground">{message}</p>
-        <div className="flex items-center justify-center gap-3">
+        <div className="flex items-center justify-center gap-3 max-md:flex-wrap">
           <Link to="/courses">
             <Button variant="outline">Browse Courses</Button>
           </Link>

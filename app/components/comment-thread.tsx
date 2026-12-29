@@ -99,7 +99,7 @@ function CommentForm({
         aria-label={placeholder}
       />
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 max-md:flex-wrap">
         <Button type="submit" size="sm" disabled={submitting || empty || tooLong}>
           {submitting ? "Posting..." : submitLabel}
         </Button>
@@ -151,7 +151,7 @@ function CommentActions({
   if (!canEdit && !canDelete && !canReply) return null;
 
   return (
-    <div className="mt-2 flex items-center gap-1">
+    <div className="mt-2 flex items-center gap-1 max-md:flex-wrap">
       {canReply && (
         <Button variant="ghost" size="sm" onClick={onReply}>
           <Reply className="mr-1 size-3.5" />
@@ -268,7 +268,7 @@ function CommentItem({
             </div>
           ) : (
             <div
-              className="prose prose-sm prose-neutral dark:prose-invert mt-1 max-w-none"
+              className="prose prose-sm prose-neutral dark:prose-invert mt-1 max-w-none max-md:prose-table:block max-md:prose-table:overflow-x-auto max-md:prose-table:wrap-normal"
               dangerouslySetInnerHTML={{ __html: comment.bodyHtml }}
             />
           )}
@@ -323,7 +323,7 @@ function Replies({
   if (comment.replies.length === 0) return null;
 
   return (
-    <div className="ml-11 mt-1 space-y-1">
+    <div className="ml-11 mt-1 space-y-1 max-md:ml-4">
       {comment.replies.map((reply) => (
         <CommentItem
           key={reply.id}
@@ -354,7 +354,7 @@ export function CommentThread({
 }) {
   return (
     <Card className="mb-8">
-      <CardContent className="p-6">
+      <CardContent className="p-6 max-md:p-3">
         <div className="mb-4 flex items-center gap-2">
           <MessageSquare className="size-5 text-primary" />
           <h2 className="text-xl font-semibold">Questions &amp; Discussion</h2>
