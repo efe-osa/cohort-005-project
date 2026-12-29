@@ -83,7 +83,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
   }
 
-  const users = getAllUsers();
+  // The ids at Knock are for the server only.
+  const users = getAllUsers().map(({ knockId: _, ...user }) => user);
 
   return { users };
 }

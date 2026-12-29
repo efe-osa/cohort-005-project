@@ -167,6 +167,19 @@ export async function getAccess(
 }
 
 /**
+ * May they still open the course? For deciding whether to send someone a
+ * Notification: unlike getAccess, it isn't about whoever is making the request,
+ * and it ignores the country block, which depends on where they are.
+ */
+export function canOpenCourse(userId: number, courseId: number) {
+  return (
+    getUserById(userId)?.role === UserRole.Admin ||
+    getCourseById(courseId)?.instructorId === userId ||
+    isUserEnrolled(userId, courseId)
+  );
+}
+
+/**
  * Throws 401 unless someone is signed in. Returns their user id.
  */
 export async function requireUserId(request: Request): Promise<number> {

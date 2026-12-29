@@ -1,10 +1,12 @@
 import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { IconStrip } from "~/components/icon-strip";
+import { NotificationFeedProvider } from "~/components/notification-feed";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
 import { getDevUIData } from "~/lib/dev-ui.server";
+import { readFeed } from "~/lib/notifications/feed.server";
 import { getCurrentUserId } from "~/lib/session";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "~/db";
@@ -168,6 +170,18 @@ function getRecentlyProgressedCourses(userId: number, limit: number = 3) {
     .all();
 }
 
+// How long a page may wait for the count. It usually takes about 150 ms.
+const FEED_TIMEOUT_MS = 1_500;
+
+/**
+ * The feed, so that the first HTML has the count. Null when moving around the
+ * app, which mustn't wait for Knock: the page keeps the feed it already has.
+ */
+async function getFirstFeed(request: Request, userId: number) {
+  if (new URL(request.url).pathname.endsWith(".data")) return null;
+  return readFeed(userId, { timeoutMs: FEED_TIMEOUT_MS });
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
   const currentUser = currentUserId ? getUserById(currentUserId) : null;
@@ -202,6 +216,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         }
       : null,
     recentCourses,
+    feed: currentUser ? await getFirstFeed(request, currentUser.id) : null,
     devUI: await getDevUIData(request),
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
   };
@@ -210,12 +225,13 @@ export async function loader({ request }: Route.LoaderArgs) {
 export default function AppLayout({ loaderData }: Route.ComponentProps) {
   const {
     currentUser,
+    feed,
     recentCourses,
     devUI,
     isTeamAdmin: userIsTeamAdmin,
   } = loaderData;
 
-  return (
+  const page = (
     <div className="flex h-dvh overflow-hidden md:h-screen">
       <IconStrip
         className="md:hidden"
@@ -237,5 +253,12 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
       )}
       <Toaster position="bottom-right" richColors closeButton />
     </div>
+  );
+
+  if (!currentUser) return page;
+  return (
+    <NotificationFeedProvider key={currentUser.id} initial={feed}>
+      {page}
+    </NotificationFeedProvider>
   );
 }

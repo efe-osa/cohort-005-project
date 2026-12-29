@@ -48,7 +48,26 @@ export enum TeamMemberRole {
   Member = "member",
 }
 
+/** One per Notification. Also the key of its workflow at Knock. */
+export enum NotificationType {
+  NewReply = "new-reply",
+}
+
+export enum OutboxStatus {
+  /** Not accepted by Knock yet, whether or not it has been tried. */
+  Pending = "pending",
+  Accepted = "accepted",
+  /** Knock isn't set up here, so it will never be sent. Development only. */
+  Skipped = "skipped",
+}
+
 // ─── Tables ───
+
+// How Knock knows someone. Random, so it gives nothing away and can't be
+// guessed, and so a reset database never hands someone a stranger's feed.
+function newKnockId() {
+  return `cadence_${crypto.randomUUID().replaceAll("-", "")}`;
+}
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -57,6 +76,7 @@ export const users = sqliteTable("users", {
   role: text("role").notNull().$type<UserRole>(),
   avatarUrl: text("avatar_url"),
   bio: text("bio"),
+  knockId: text("knock_id").notNull().unique().$defaultFn(newKnockId),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
@@ -399,3 +419,36 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// Events for Knock. Each is saved in the same transaction as the change that
+// caused it, and sent by the background job. What is sent never changes after
+// that, because Knock rejects a repeated key with different content.
+export const outboxEvents = sqliteTable(
+  "outbox_events",
+  {
+    // Random. Also the idempotency key at Knock, and `event_id` in the feed.
+    // 32 letters and digits, the most a push service allows for a Topic.
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID().replaceAll("-", "")),
+    type: text("type").notNull().$type<NotificationType>(),
+    // What Knock is given about the event: references, never details.
+    payload: text("payload", { mode: "json" })
+      .notNull()
+      .$type<Record<string, string | number>>(),
+    // The recipients' Knock ids.
+    recipients: text("recipients", { mode: "json" })
+      .notNull()
+      .$type<string[]>(),
+    status: text("status")
+      .notNull()
+      .$type<OutboxStatus>()
+      .default(OutboxStatus.Pending),
+    occurredAt: text("occurred_at").notNull(),
+    // Null until the job first tries to send it.
+    firstTriedAt: text("first_tried_at"),
+    nextTryAt: text("next_try_at").notNull(),
+    acceptedAt: text("accepted_at"),
+  },
+  (table) => [index("outbox_events_due_idx").on(table.status, table.nextTryAt)]
+);

@@ -1,0 +1,18 @@
+import { startJob } from "./job.server";
+import { missingKnockSettings } from "./knock.server";
+
+/**
+ * Called once, as the server starts. Production refuses to start without its
+ * keys, because Notifications would otherwise go missing unnoticed.
+ */
+export function startNotifications() {
+  const missing = missingKnockSettings();
+  if (missing.length > 0) {
+    const message = `Notifications aren't set up. Missing: ${missing.join(", ")}`;
+    if (!import.meta.env.DEV) throw new Error(message);
+    console.warn(
+      `[notifications] ${message}. See "Notifications" in README.md`
+    );
+  }
+  return startJob();
+}

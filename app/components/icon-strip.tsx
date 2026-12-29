@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Menu, UsersRound } from "lucide-react";
 import { Dialog } from "radix-ui";
+import { NotificationBell } from "~/components/notification-feed";
 import {
   Sidebar,
   isVisible,
@@ -30,6 +31,7 @@ export function IconStrip({ className, ...sidebar }: SidebarProps) {
         className
       )}
     >
+      <NotificationBell className="size-11 [&_svg]:size-5" />
       {/* Only the pages scroll, so what sits above and below them stays put. */}
       <nav className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {navItems

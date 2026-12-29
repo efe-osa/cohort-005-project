@@ -96,9 +96,25 @@ You don't need these yet, but you'll be asked for them along the way. Both have 
 | `npm run db:generate`        | Generate a migration from the schema         |
 | `npm run db:migrate`         | Run database migrations                      |
 | `npm run db:seed`            | Reseed the database (drops and recreates it) |
+| `npm run knock:push`         | Send the Knock workflows to Development      |
+| `npm run knock:promote`      | Promote them from Development to Production  |
+| `npm run knock:check`        | Check that Knock still behaves as we expect  |
 | `npm run reset <slug>`       | Reset your repo to a lesson checkpoint       |
 | `npm run cherry-pick <slug>` | Cherry-pick a lesson's solution              |
 | `npm run pull`               | Merge the course repo's latest `main` in     |
+
+## Notifications
+
+[Knock](https://knock.app/) stores the feed behind the bell. Without its keys the app still runs in development, but the feed says "Notifications aren't set up here" and events are logged and never sent. Production refuses to start without them.
+
+To set it up, copy `.env.example` to `.env` and fill it in, then restart the dev server. The Knock account must be in the **EU** region, with an in-app feed channel whose key is `in-app`.
+
+The workflows live in `knock/`. Never edit them in Knock's dashboard. After changing one:
+
+1. Log in once with `npx @knocklabs/cli@1.8.3 login`.
+2. `npm run knock:push` sends them to Development.
+3. Try them there, and run `npm run knock:check`. Run that check before updating Knock's SDK too. It sends a few made-up Notifications to whichever environment the key in `.env` belongs to, so use the Development key.
+4. `npm run knock:promote` promotes them to Production. Do this **before** deploying the code that needs them. It promotes everything committed in Development.
 
 ## Course Structure
 

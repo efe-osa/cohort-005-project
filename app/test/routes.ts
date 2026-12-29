@@ -9,8 +9,9 @@ function cookieFrom(setCookie: string) {
 
 /**
  * The arguments React Router gives a loader or an action, for a request from
- * the given user. Pass `search` for a query string, `form` to make it a POST, and
- * `country` to choose where the user is.
+ * the given user. Pass `search` for a query string, `form` to make it a POST,
+ * `country` to choose where the user is, and `inApp` for a request made by moving
+ * around the app rather than by loading a page.
  */
 export async function routeArgs<
   Pattern extends string,
@@ -22,6 +23,7 @@ export async function routeArgs<
   search?: string;
   form?: Record<string, string>;
   country?: string;
+  inApp?: boolean;
 }) {
   const path = input.pattern.replace(
     /:(\w+)/g,
@@ -46,13 +48,17 @@ export async function routeArgs<
     );
   }
 
+  // React Router normalises `url` but passes the request as it came.
+  const requestUrl = new URL(url);
+  if (input.inApp) requestUrl.pathname += ".data";
+
   const request = input.form
-    ? new Request(url, {
+    ? new Request(requestUrl, {
         method: "POST",
         headers,
         body: new URLSearchParams(input.form),
       })
-    : new Request(url, { headers });
+    : new Request(requestUrl, { headers });
 
   return {
     request,
