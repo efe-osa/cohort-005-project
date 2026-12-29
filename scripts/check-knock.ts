@@ -20,8 +20,15 @@ const uniqueId = () => randomUUID().replaceAll("-", "");
 const recipient = `cadence_check${uniqueId()}`;
 const stranger = `cadence_check${uniqueId()}`;
 
-const read = (knockId: string, eventId?: string) =>
-  knock.readFeed(knockId, { limit: 50, eventId, timeoutMs: 10_000 });
+const read = (
+  knockId: string,
+  query: { having?: Record<string, string>; unseenOnly?: boolean } = {}
+) =>
+  knock.readFeed(knockId, {
+    limit: 50,
+    ...query,
+    signal: AbortSignal.timeout(10_000),
+  });
 
 let failures = 0;
 function check(what: string, passed: boolean) {
@@ -43,7 +50,9 @@ try {
     // Knock accepts an event before it reaches the feed.
     await sleep(5_000);
 
-    const { entries } = await read(recipient, event.id);
+    const { entries } = await read(recipient, {
+      having: { event_id: event.id },
+    });
     check(
       `${workflow}: a repeat creates one Notification`,
       entries.length === 1
@@ -55,7 +64,8 @@ try {
     );
     check(
       `${workflow}: isn't in anyone else's feed`,
-      (await read(stranger, event.id)).entries.length === 0
+      (await read(stranger, { having: { event_id: event.id } })).entries
+        .length === 0
     );
 
     const before = (await read(recipient)).meta.unseen_count;
@@ -64,6 +74,17 @@ try {
     const after = (await read(recipient)).meta.unseen_count;
     check(`${workflow}: marking it as seen clears it`, before - after === 1);
   }
+
+  // What the tabs and "Mark all as seen" ask for. Everything above is Learning.
+  const learning = await read(recipient, { having: { area: "Learning" } });
+  check("a tab holds its own area", learning.entries.length > 0);
+  const team = await read(recipient, { having: { area: "Team" } });
+  check("a tab holds no other area", team.entries.length === 0);
+  const unseen = await read(recipient, { unseenOnly: true });
+  check(
+    "asking for unseen ones leaves out the rest",
+    unseen.entries.length === 0
+  );
 } catch (error) {
   check(`Knock answered: ${describeKnockError(error)}`, false);
 }

@@ -331,8 +331,9 @@ export function listRefundRequests() {
 }
 
 /**
- * Makes a Refund Request, and saves an email confirming it to the Buyer. Throws if the
- * purchase isn't eligible. The caller checks that the purchase is the Buyer's.
+ * Makes a Refund Request, and saves an email confirming it to the Buyer. Throws
+ * if the purchase isn't eligible. The caller checks that the purchase is the
+ * Buyer's.
  */
 export function makeRefundRequest(
   purchase: Purchase,

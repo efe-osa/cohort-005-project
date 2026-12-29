@@ -1,15 +1,9 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Bell,
   BookOpen,
+  Check,
   CircleCheck,
   CircleX,
   MessageSquare,
@@ -20,11 +14,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
+import { toast } from "sonner";
+import { useNotificationFeed } from "~/components/notification-state";
 import { NotificationType } from "~/db/schema";
-import type {
-  Feed,
-  FeedItem,
-  NotificationText,
+import {
+  fullPageLink,
+  type FeedItem,
+  type NotificationText,
+  type Waiting,
 } from "~/lib/notifications/feed";
 import { cn, formatRelativeTime } from "~/lib/utils";
 
@@ -39,108 +36,20 @@ const icons: Record<NotificationType, LucideIcon> = {
   [NotificationType.RefundRequestDeclined]: CircleX,
 };
 
-// ─── State ───
-// One copy for the whole app, because the page always holds two bells (the
-// sidebar's and the phone strip's) and the phone menu adds a third.
-
-type FeedState = {
-  /** Null until it first loads. */
-  feed: Feed | null;
-  refresh: () => void;
-  markSeen: (id: string) => void;
-};
-
-const FeedContext = createContext<FeedState | null>(null);
-
-/**
- * `initial` is the feed from the page's first HTML, or null if someone signed in
- * without loading a page. Give it a `key` of the user's id, so that one person's
- * feed never carries over to the next.
- */
-export function NotificationFeedProvider({
-  initial,
-  children,
-}: {
-  initial: Feed | null;
-  children: ReactNode;
-}) {
-  const [feed, setFeed] = useState(initial);
-  // Ones just opened. They count as seen at once, while Knock catches up.
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const latestRequest = useRef(0);
-
-  async function refresh() {
-    const request = ++latestRequest.current;
-    const fresh = await fetchFeed();
-    if (request === latestRequest.current) setFeed(fresh);
-  }
-
-  useEffect(() => {
-    if (!initial) void refresh();
-  }, []);
-
-  async function markSeen(id: string) {
-    setOpened((ids) => new Set(ids).add(id));
-    if (await postSeen(id)) return;
-    setOpened((ids) => new Set([...ids].filter((other) => other !== id)));
-  }
-
-  return (
-    <FeedContext.Provider
-      value={{ feed: feed && withOpened(feed, opened), refresh, markSeen }}
-    >
-      {children}
-    </FeedContext.Provider>
-  );
-}
-
-async function fetchFeed(): Promise<Feed> {
-  try {
-    const response = await fetch("/api/notifications");
-    if (response.ok) return await response.json();
-  } catch {
-    // Offline, or the server is restarting.
-  }
-  return { status: "failed" };
-}
-
-async function postSeen(id: string) {
-  try {
-    const response = await fetch("/api/notifications", {
-      method: "POST",
-      body: new URLSearchParams({ intent: "mark-seen", id }),
-      // Finishes even if the page is closed or replaced.
-      keepalive: true,
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-function withOpened(feed: Feed, opened: ReadonlySet<string>): Feed {
-  if (feed.status !== "ready") return feed;
-  const catchingUp = feed.items.filter(
-    (item) => !item.seen && opened.has(item.id)
-  );
-  return {
-    ...feed,
-    items: feed.items.map((item) =>
-      opened.has(item.id) ? { ...item, seen: true } : item
-    ),
-    unseen: Math.max(0, feed.unseen - catchingUp.length),
-  };
-}
-
 // ─── Bell and popover ───
+
+/** How many the popover shows. The full page has the rest. */
+const LATEST = 10;
+
+const countLabel = (count: number) => (count > 99 ? "99+" : count);
 
 /** Shows nothing when nobody is signed in. */
 export function NotificationBell({ className }: { className?: string }) {
-  const state = useContext(FeedContext);
+  const state = useNotificationFeed();
   const [open, setOpen] = useState(false);
   if (!state) return null;
 
-  const { feed, refresh, markSeen } = state;
+  const { feed, items, tab, refresh } = state;
   const unseen = feed?.status === "ready" ? feed.unseen : 0;
 
   return (
@@ -148,7 +57,7 @@ export function NotificationBell({ className }: { className?: string }) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) refresh();
+        if (next) void refresh();
       }}
     >
       <Popover.Trigger
@@ -163,7 +72,7 @@ export function NotificationBell({ className }: { className?: string }) {
         <Bell />
         {unseen > 0 && (
           <span className="absolute top-0 right-0 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] leading-4 font-semibold text-white">
-            {unseen > 99 ? "99+" : unseen}
+            {countLabel(unseen)}
           </span>
         )}
       </Popover.Trigger>
@@ -176,91 +85,240 @@ export function NotificationBell({ className }: { className?: string }) {
           aria-label="Notifications"
           className="z-50 flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-96 max-w-(--radix-popover-content-available-width) flex-col rounded-lg border bg-popover text-popover-foreground shadow-lg"
         >
-          <h2 className="shrink-0 border-b px-4 py-3 text-sm font-semibold">
-            Notifications
-          </h2>
-          <Latest
-            feed={feed}
-            onOpen={(item) => {
-              if (!item.seen) markSeen(item.id);
-              setOpen(false);
-            }}
-          />
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+            <h2 className="text-sm font-semibold">Notifications</h2>
+            <MarkAllSeen className="text-xs font-medium text-muted-foreground hover:text-foreground" />
+          </div>
+          <FeedTabs className="shrink-0 px-2" />
+          <div className="min-h-0 overflow-y-auto">
+            <FeedContents onLeave={() => setOpen(false)}>
+              {(shown) => (
+                <ul>
+                  {shown.slice(0, LATEST).map((item) => (
+                    <li key={item.id}>
+                      <NotificationRow
+                        item={item}
+                        time={formatRelativeTime(item.occurredAt)}
+                        withButton
+                        onOpen={() => setOpen(false)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </FeedContents>
+          </div>
+          {items && items.length > 0 && (
+            <Link
+              to={fullPageLink(tab)}
+              onClick={() => setOpen(false)}
+              className="shrink-0 rounded-b-lg border-t py-2.5 text-center text-sm font-medium hover:bg-accent"
+            >
+              More
+            </Link>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
 
-function Latest({
-  feed,
-  onOpen,
+// ─── Shared by the popover and the full page ───
+
+/** The open tab's Notifications, or why there are none to show. */
+export function FeedContents({
+  children,
+  onLeave,
 }: {
-  feed: Feed | null;
-  onOpen: (item: FeedItem) => void;
+  children: (items: FeedItem[]) => ReactNode;
+  /** Called when a link in the empty feed is followed. */
+  onLeave?: () => void;
 }) {
-  if (!feed) return <Message>Loading…</Message>;
-  if (feed.status === "failed") {
-    return <Message>Your Notifications couldn&apos;t be loaded.</Message>;
-  }
-  if (feed.status === "not-set-up") {
+  const state = useNotificationFeed();
+  if (!state) return null;
+  const { feed, items, failed } = state;
+
+  if (feed?.status === "not-set-up") {
     return <Message>Notifications aren&apos;t set up here</Message>;
   }
-  if (feed.items.length === 0) {
-    return (
-      <Message>
-        Nothing yet. We&apos;ll let you know here when something happens.
-      </Message>
-    );
+  if (feed?.status === "failed") {
+    return <Message>Your Notifications couldn&apos;t be loaded.</Message>;
   }
+  if (!feed || (!items && !failed)) return <Message>Loading…</Message>;
   return (
-    <ul className="overflow-y-auto">
-      {feed.items.map((item) => (
-        <li key={item.id}>
-          <Row item={item} onOpen={() => onOpen(item)} />
-        </li>
-      ))}
-    </ul>
+    <>
+      {failed && (
+        <p
+          role="status"
+          className="border-b bg-muted px-4 py-2 text-xs text-muted-foreground"
+        >
+          Your latest Notifications couldn&apos;t be loaded.
+        </p>
+      )}
+      {items?.length === 0 && (
+        <Message>
+          Nothing yet. We&apos;ll let you know here when something happens.
+          {feed.waiting && (
+            <Link
+              to={waitingLinks[feed.waiting].to}
+              onClick={onLeave}
+              className="mt-3 block font-medium text-foreground underline underline-offset-4"
+            >
+              {waitingLinks[feed.waiting].text}
+            </Link>
+          )}
+        </Message>
+      )}
+      {items && items.length > 0 && children(items)}
+    </>
   );
 }
+
+const waitingLinks: Record<Waiting, { text: string; to: string }> = {
+  "refund-requests": {
+    text: "See the Refund Requests waiting for review",
+    to: "/admin/refunds",
+  },
+  questions: {
+    text: "See the Questions waiting for an answer",
+    to: "/instructor/questions",
+  },
+};
 
 function Message({ children }: { children: ReactNode }) {
   return (
-    <p className="px-6 py-10 text-center text-sm text-muted-foreground">
+    <div className="px-6 py-10 text-center text-sm text-muted-foreground">
       {children}
-    </p>
+    </div>
   );
 }
 
-function Row({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
-  const Icon = icons[item.type];
+/** Shows nothing for someone whose Notifications are all in one area. */
+export function FeedTabs({ className }: { className?: string }) {
+  const state = useNotificationFeed();
+  if (state?.feed?.status !== "ready" || state.feed.tabs.length === 0) {
+    return null;
+  }
   return (
-    <Link
-      to={item.link}
-      onClick={onOpen}
-      className="group flex gap-3 px-4 py-3 text-sm hover:bg-accent"
+    <div
+      role="group"
+      aria-label="Filter by area"
+      className={cn("flex border-b", className)}
     >
-      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <span
-        className={cn("min-w-0 flex-1", item.seen && "text-muted-foreground")}
+      {state.feed.tabs.map(({ tab, unseen }) => (
+        <button
+          key={tab}
+          type="button"
+          aria-pressed={tab === state.tab}
+          onClick={() => state.chooseTab(tab)}
+          className={cn(
+            "-mb-px border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap",
+            tab === state.tab
+              ? "border-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {tab}
+          {unseen > 0 && (
+            <span className="ml-1 text-muted-foreground">
+              {countLabel(unseen)}
+              <span className="sr-only"> new</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Covers the open tab. Shows nothing when it has nothing new. */
+export function MarkAllSeen({ className }: { className?: string }) {
+  const state = useNotificationFeed();
+  if (state?.feed?.status !== "ready") return null;
+
+  const { feed, tab, items, markAllSeen } = state;
+  const unseen = feed.tabs.find((shown) => shown.tab === tab)?.unseen;
+  const anyUnseen =
+    (unseen ?? feed.unseen) > 0 || items?.some((item) => !item.seen);
+  if (!items || !anyUnseen) return null;
+
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={async () => {
+        if (!(await markAllSeen())) toast.error("That didn't work. Try again.");
+      }}
+    >
+      Mark all as seen
+    </button>
+  );
+}
+
+export function NotificationRow({
+  item,
+  time,
+  withButton = false,
+  onOpen,
+}: {
+  item: FeedItem;
+  time: string;
+  /** Show the next step, if it has one. */
+  withButton?: boolean;
+  onOpen?: () => void;
+}) {
+  const state = useNotificationFeed();
+  const Icon = icons[item.type];
+
+  async function tick() {
+    if (await state?.markSeen(item.id)) return;
+    toast.error("That didn't work. Try again.");
+  }
+
+  return (
+    <div className="relative">
+      <Link
+        to={item.link}
+        onClick={() => {
+          if (!item.seen) void state?.markSeen(item.id);
+          onOpen?.();
+        }}
+        className="group flex gap-3 py-3 pr-12 pl-4 text-sm hover:bg-accent"
       >
-        <Text text={item.text} />
-        <span className="mt-0.5 block text-xs text-muted-foreground">
-          {formatRelativeTime(item.occurredAt)}
+        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <span
+          className={cn("min-w-0 flex-1", item.seen && "text-muted-foreground")}
+        >
+          <Text text={item.text} />
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            {time}
+          </span>
+          {/* Part of the row's link, so it adds no second tab stop. */}
+          {withButton && !item.seen && item.button && (
+            <span className="mt-2 inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground group-hover:bg-primary/90">
+              {item.button}
+            </span>
+          )}
         </span>
-        {/* Part of the row's link, so it adds no second tab stop. */}
-        {!item.seen && item.button && (
-          <span className="mt-2 inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground group-hover:bg-primary/90">
-            {item.button}
+        {!item.seen && (
+          <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600">
+            <span className="sr-only">New</span>
           </span>
         )}
-      </span>
+      </Link>
+      {/* Beside the link, not in it: a link can't hold a button. */}
       {!item.seen && (
-        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600">
-          <span className="sr-only">New</span>
-        </span>
+        <button
+          type="button"
+          aria-label="Mark as seen"
+          title="Mark as seen"
+          onClick={tick}
+          className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <Check className="size-4" />
+        </button>
       )}
-    </Link>
+    </div>
   );
 }
 
