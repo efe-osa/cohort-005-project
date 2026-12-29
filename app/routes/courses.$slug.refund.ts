@@ -3,11 +3,10 @@ import { z } from "zod";
 import type { Route } from "./+types/courses.$slug.refund";
 import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
-import { courses, purchases, refundRequests, users } from "~/db/schema";
+import { courses, purchases, users } from "~/db/schema";
 import { and, eq } from "drizzle-orm";
-import { getRefundEligibility, sendEmail } from "~/lib/refunds.server";
+import { makeRefundRequest } from "~/lib/refunds.server";
 import { parseFormData, parseParams } from "~/lib/validation";
-import { formatPrice } from "~/lib/utils";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),
@@ -88,30 +87,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("Purchase not found", { status: 404 });
   }
 
-  // Nothing may be awaited between this check and the insert, or a double
-  // submit could make two Open requests.
-  const eligibility = getRefundEligibility(purchase);
-
-  if (!eligibility.eligible) {
-    throw data(eligibility.message, { status: eligibility.status });
-  }
-
-  db.insert(refundRequests)
-    .values({ purchaseId: purchase.id, reason: parsed.data.reason })
-    .run();
-
-  sendEmail({
-    to: buyer.email,
-    subject: `Refund requested — ${course.title}`,
-    lines: [
-      `Hi ${buyer.name},`,
-      "",
-      `We have your refund request for "${course.title}".`,
-      `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
-      "",
-      "Our team reviews every refund request by hand. You do not need to do anything else — we will email you again once it has been reviewed.",
-    ],
-  });
+  makeRefundRequest(purchase, buyer, course, parsed.data.reason);
 
   return redirect("/settings");
 }
