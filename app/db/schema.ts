@@ -60,6 +60,8 @@ export enum OutboxStatus {
   /** Not accepted by Knock yet, whether or not it has been tried. */
   Pending = "pending",
   Accepted = "accepted",
+  /** Given up on. Only the repair command touches it from here. */
+  Failed = "failed",
   /** Knock isn't set up here, so it will never be sent. Development only. */
   Skipped = "skipped",
 }
