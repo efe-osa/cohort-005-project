@@ -686,7 +686,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   if (intent === "update-status") {
-    updateCourseStatus(courseId, parsed.data.status);
+    updateCourseStatus(courseId, parsed.data.status, currentUserId);
     return { success: true, field: "status" };
   }
 
