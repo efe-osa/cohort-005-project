@@ -5,6 +5,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
 import { courses, purchases, users } from "~/db/schema";
 import { and, eq } from "drizzle-orm";
+import { REFUND_REQUESTED_LINK } from "~/lib/refunds";
 import { makeRefundRequest } from "~/lib/refunds.server";
 import { parseFormData, parseParams } from "~/lib/validation";
 
@@ -89,5 +90,5 @@ export async function action({ params, request }: Route.ActionArgs) {
 
   makeRefundRequest(purchase, buyer, course, parsed.data.reason);
 
-  return redirect("/settings");
+  return redirect(REFUND_REQUESTED_LINK);
 }

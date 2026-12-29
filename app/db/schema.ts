@@ -547,6 +547,12 @@ export enum PushAnswer {
   On = "on",
   /** Turned off in Settings. */
   Off = "off",
+  /** Said "Not now" to an offer, or closed or ignored the browser's prompt. */
+  NotNow = "not-now",
+  /** Chose "Block" in the browser's prompt. */
+  Blocked = "blocked",
+  /** The browser uses a push service we don't know. */
+  Unsupported = "unsupported",
 }
 
 // What someone last chose about push in one browser. Kept when they sign out,
@@ -559,7 +565,10 @@ export const pushBrowsers = sqliteTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id),
+    // `NotNow` only if they never gave another: it doesn't replace one.
     answer: text("answer").notNull().$type<PushAnswer>(),
+    notNowCount: integer("not_now_count").notNull().default(0),
+    lastNotNowAt: text("last_not_now_at"),
     lastVisitAt: text("last_visit_at").notNull(),
   },
   (table) => [

@@ -91,7 +91,8 @@ function BrowserPush() {
         checked={status === "on"}
         disabled={status === "checking" || busy}
         onCheckedChange={async (on) => {
-          if (await (on ? turnOn() : turnOff())) return;
+          const worked = on ? (await turnOn()) !== "failed" : await turnOff();
+          if (worked) return;
           toast.error(
             `Push couldn't be turned ${on ? "on" : "off"}. Try again.`
           );

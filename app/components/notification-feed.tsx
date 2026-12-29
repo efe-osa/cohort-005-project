@@ -16,6 +16,7 @@ import {
 import { Popover } from "radix-ui";
 import { toast } from "sonner";
 import { useNotificationFeed } from "~/components/notification-state";
+import { PushOffer, usePushOffer } from "~/components/push-offer";
 import { usePush, type PushStatus } from "~/components/push-state";
 import { NotificationType } from "~/db/schema";
 import {
@@ -143,10 +144,29 @@ const pushLines: Record<PushStatus, string | null> = {
   "not-set-up": "Push isn't set up here",
 };
 
-/** Whether push is on in this browser. Links to the switch in Settings. */
+/**
+ * Whether push is on in this browser, or an offer for people with work to do in
+ * Cadence. Links to the switch in Settings.
+ */
 function PushLine({ onOpen }: { onOpen: () => void }) {
   const push = usePush();
+  const isOffered = usePushOffer(
+    ({ area }) => area === "Teaching" || area === "Platform"
+  );
   if (!push) return null;
+  if (isOffered) {
+    return (
+      <PushOffer className="shrink-0 border-t px-4 py-3">
+        <Link
+          to={NOTIFICATION_SETTINGS_LINK}
+          onClick={onOpen}
+          className="flex items-center text-muted-foreground max-md:min-h-11 hover:text-foreground"
+        >
+          Get told on this device, even when Cadence is closed.
+        </Link>
+      </PushOffer>
+    );
+  }
   const everyTypeIsOff = push.choices.every(({ on }) => !on);
   const line =
     push.status === "on" && everyTypeIsOff

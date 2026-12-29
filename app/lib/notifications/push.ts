@@ -21,9 +21,15 @@ export type PushSetup =
        * without asking, even though `endpoint` is null.
        */
       wanted: boolean;
+      /** False if they turned push down here, for now or for good. */
+      mayOffer: boolean;
     }
   /** There are no VAPID keys. Development only. */
   | { status: "not-set-up" };
+
+/** How someone can turn push down, besides turning it off in Settings. */
+export const REFUSALS = ["not-now", "blocked", "unsupported"] as const;
+export type Refusal = (typeof REFUSALS)[number];
 
 /** Shown in place of "Push is on" when nothing would ever be pushed. */
 export const EVERY_TYPE_OFF =

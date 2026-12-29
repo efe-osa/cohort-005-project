@@ -11,8 +11,10 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { NotificationSettings } from "~/components/notification-settings";
+import { PushOffer, usePushOffer } from "~/components/push-offer";
 import { useLinkedElement } from "~/components/use-linked-element";
 import {
+  PushType,
   UserRole,
   RefundRequestStatus,
   RefundStatus,
@@ -22,7 +24,7 @@ import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
 import { eq } from "drizzle-orm";
-import { REFUND_REQUEST_PARAM } from "~/lib/refunds";
+import { isRefundRequestedLink, REFUND_REQUEST_PARAM } from "~/lib/refunds";
 import { listBuyerRefundRequests } from "~/lib/refunds.server";
 import { cn, formatPrice } from "~/lib/utils";
 import { signInMessage } from "~/lib/sign-in-message";
@@ -90,6 +92,9 @@ export async function loader({ request }: Route.LoaderArgs) {
       role: currentUser.role,
     },
     refundRequests,
+    // The page can be opened again after the decision.
+    justRequestedRefund:
+      isRefundRequestedLink(request.url) && refundRequests.open.length > 0,
     linkedRefundRequestId: findLinkedRefundRequestId(
       request.url,
       refundRequests
@@ -134,13 +139,18 @@ export async function action({ request }: Route.ActionArgs) {
 export default function Settings({ loaderData }: Route.ComponentProps) {
   const { user, linkedRefundRequestId } = loaderData;
   const { open, decided } = loaderData.refundRequests;
-  const fetcher = useFetcher();
-  const nameInputRef = useRef<HTMLInputElement>(null);
-  useLinkedElement(
+  const isPushOffered =
+    usePushOffer(({ type }) => type === PushType.RefundDecisions) &&
+    loaderData.justRequestedRefund;
+  const linkedElementId =
     linkedRefundRequestId === null
       ? null
-      : refundRequestElementId(linkedRefundRequestId)
-  );
+      : refundRequestElementId(linkedRefundRequestId);
+  // The page stays scrolled to where the course page was, so the offer could
+  // be out of sight.
+  useLinkedElement(isPushOffered ? PUSH_OFFER_ID : linkedElementId);
+  const fetcher = useFetcher();
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.success) {
@@ -169,6 +179,21 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           Update your profile details
         </p>
       </div>
+
+      {isPushOffered && (
+        <PushOffer
+          id={PUSH_OFFER_ID}
+          className="mb-8 max-w-md scroll-mt-6 rounded-md border bg-muted/50 p-3"
+        >
+          <p className="font-medium">
+            Your refund request is with our team. Want to know when there&apos;s
+            a decision?
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Get told on this device, even when Cadence is closed.
+          </p>
+        </PushOffer>
+      )}
 
       <Card className="max-w-md">
         <CardHeader>
@@ -299,6 +324,8 @@ function formatDate(iso: string) {
     day: "numeric",
   });
 }
+
+const PUSH_OFFER_ID = "push-offer";
 
 function refundRequestElementId(requestId: number) {
   return `refund-request-${requestId}`;
