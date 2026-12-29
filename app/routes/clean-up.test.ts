@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import { createUser, enrol } from "~/test/people";
-import { postPush, turnPushOn } from "~/test/push-actions";
+import { accepted, postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -286,7 +286,7 @@ function eventsNaming({ knockId }: User) {
 
 async function newBrowserOf(user: User) {
   const browser = push.newBrowser();
-  await turnPushOn(browser, user.id);
+  await accepted(turnPushOn(browser, user.id));
   return browser;
 }
 

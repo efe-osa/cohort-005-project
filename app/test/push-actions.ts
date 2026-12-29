@@ -32,3 +32,12 @@ export function turnPushOn(browser: Browser, userId: number | null) {
     ...browser.subscription,
   });
 }
+
+/** For a post that only sets a test up: throws if the push route refuses it. */
+export async function accepted(post: ReturnType<typeof postPush>) {
+  const answer = await post;
+  if (answer.status !== 200) {
+    throw new Error(`/api/push refused the post: ${JSON.stringify(answer)}`);
+  }
+  return answer;
+}

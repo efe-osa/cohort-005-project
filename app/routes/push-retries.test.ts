@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
-import { postPush, turnPushOn } from "~/test/push-actions";
+import { accepted, postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { useFakeResend } from "~/test/fake-resend";
@@ -76,7 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const turnOn = (browser: Browser) => turnPushOn(browser, learnerId);
+const turnOn = (browser: Browser) => accepted(turnPushOn(browser, learnerId));
 
 /** A browser where the Learner has push on. */
 async function learnersBrowser(
@@ -246,7 +246,7 @@ describe("a push that a service doesn't take", () => {
     await reply();
     push.state = "down";
     await runAt(start);
-    await postPush(left, learnerId, { intent: "turn-off" });
+    await accepted(postPush(left, learnerId, { intent: "turn-off" }));
 
     push.state = "up";
     await runAt(start + MINUTE);
@@ -342,7 +342,7 @@ describe("a browser the service has forgotten", () => {
     await reply();
     push.answers.google = { status: 410 };
     await runAt(start);
-    await postPush(browser, learnerId, { intent: "turn-off" });
+    await accepted(postPush(browser, learnerId, { intent: "turn-off" }));
     expect(await setup(browser)).toMatchObject({ wanted: false });
   });
 });
