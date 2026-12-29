@@ -55,6 +55,9 @@ export enum NotificationType {
   CourseStatusChanged = "course-status-changed",
   SeatClaimed = "seat-claimed",
   RoleChanged = "role-changed",
+  NewRefundRequest = "new-refund-request",
+  RefundRequestApproved = "refund-request-approved",
+  RefundRequestDeclined = "refund-request-declined",
 }
 
 export enum OutboxStatus {

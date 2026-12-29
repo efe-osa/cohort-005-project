@@ -10,6 +10,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
+import { useLinkedElement } from "~/components/use-linked-element";
 import {
   UserRole,
   RefundRequestStatus,
@@ -20,6 +21,7 @@ import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
 import { eq } from "drizzle-orm";
+import { REFUND_REQUEST_PARAM } from "~/lib/refunds";
 import { listBuyerRefundRequests } from "~/lib/refunds.server";
 import { cn, formatPrice } from "~/lib/utils";
 import { signInMessage } from "~/lib/sign-in-message";
@@ -32,6 +34,23 @@ const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
   bio: z.string().trim().optional(),
 });
+
+// See refundRequestLink. Coerced, so the parameter can be missing or nonsense.
+const linkedRefundRequestSchema = z.coerce.number().int().positive();
+
+/** The request a link asked for, or null if it isn't one of the Buyer's own. */
+function findLinkedRefundRequestId(
+  url: string,
+  { open, decided }: ReturnType<typeof listBuyerRefundRequests>
+) {
+  const parsed = linkedRefundRequestSchema.safeParse(
+    new URL(url).searchParams.get(REFUND_REQUEST_PARAM)
+  );
+  if (!parsed.success) return null;
+
+  const linked = [...open, ...decided].find(({ id }) => id === parsed.data);
+  return linked?.id ?? null;
+}
 
 export function meta() {
   return [
@@ -59,6 +78,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw data("User not found.", { status: 404 });
   }
 
+  const refundRequests = listBuyerRefundRequests(currentUserId);
+
   return {
     user: {
       id: currentUser.id,
@@ -67,7 +88,11 @@ export async function loader({ request }: Route.LoaderArgs) {
       bio: currentUser.bio,
       role: currentUser.role,
     },
-    refundRequests: listBuyerRefundRequests(currentUserId),
+    refundRequests,
+    linkedRefundRequestId: findLinkedRefundRequestId(
+      request.url,
+      refundRequests
+    ),
   };
 }
 
@@ -106,10 +131,15 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user } = loaderData;
+  const { user, linkedRefundRequestId } = loaderData;
   const { open, decided } = loaderData.refundRequests;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
+  useLinkedElement(
+    linkedRefundRequestId === null
+      ? null
+      : refundRequestElementId(linkedRefundRequestId)
+  );
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.success) {
@@ -267,11 +297,18 @@ function formatDate(iso: string) {
   });
 }
 
+function refundRequestElementId(requestId: number) {
+  return `refund-request-${requestId}`;
+}
+
 function RefundRequestItem({ request }: { request: RefundRequest }) {
   const badge = statusBadges[request.status];
 
   return (
-    <div className="rounded-md border p-3">
+    <div
+      id={refundRequestElementId(request.id)}
+      className="scroll-mt-6 rounded-md border p-3"
+    >
       <div className="flex items-start justify-between gap-3">
         <Link
           to={`/courses/${request.courseSlug}`}

@@ -1,6 +1,7 @@
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { db } from "~/db";
-import { outboxEvents, OutboxStatus } from "~/db/schema";
+import { outboxEvents, OutboxStatus, users } from "~/db/schema";
+import { definitions } from "./definitions.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
 
 const RETRY_AFTER_MS = 30_000;
@@ -43,14 +44,23 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     return;
   }
 
-  // Saved before sending, so that a crash part-way counts as a try.
+  const recipients =
+    event.firstTriedAt === null ? currentRecipients(event) : event.recipients;
+  if (recipients.length === 0) {
+    db.delete(outboxEvents).where(eq(outboxEvents.id, event.id)).run();
+    return;
+  }
+
+  // Saved before sending, so that a crash part-way counts as a try. From here
+  // the recipients are fixed: Knock refuses a repeat with different ones.
   update({
+    recipients,
     firstTriedAt: event.firstTriedAt ?? now.toISOString(),
     nextTryAt: new Date(now.getTime() + RETRY_AFTER_MS).toISOString(),
   });
 
   try {
-    await knock.send({ ...event, workflow: event.type });
+    await knock.send({ ...event, recipients, workflow: event.type });
   } catch (error) {
     console.error(
       `[notifications] Knock didn't accept ${event.type} ${event.id}: ${describeKnockError(error)}`
@@ -58,6 +68,24 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     return;
   }
   update({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() });
+}
+
+/** The event's recipients, without any who have lost the role it was for. */
+function currentRecipients(event: typeof outboxEvents.$inferSelect) {
+  const { recipientRole } = definitions[event.type];
+  if (!recipientRole) return event.recipients;
+
+  const stillInRole = db
+    .select({ knockId: users.knockId })
+    .from(users)
+    .where(
+      and(
+        inArray(users.knockId, event.recipients),
+        eq(users.role, recipientRole)
+      )
+    )
+    .all();
+  return stillInRole.map(({ knockId }) => knockId);
 }
 
 const RUN_EVERY_MS = 1_000;

@@ -10,7 +10,10 @@ import { Link } from "react-router";
 import {
   Bell,
   BookOpen,
+  CircleCheck,
+  CircleX,
   MessageSquare,
+  ReceiptText,
   Reply,
   Ticket,
   UserCog,
@@ -31,6 +34,9 @@ const icons: Record<NotificationType, LucideIcon> = {
   [NotificationType.CourseStatusChanged]: BookOpen,
   [NotificationType.SeatClaimed]: Ticket,
   [NotificationType.RoleChanged]: UserCog,
+  [NotificationType.NewRefundRequest]: ReceiptText,
+  [NotificationType.RefundRequestApproved]: CircleCheck,
+  [NotificationType.RefundRequestDeclined]: CircleX,
 };
 
 // ─── State ───
