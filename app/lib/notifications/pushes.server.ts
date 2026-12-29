@@ -1,16 +1,18 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { db } from "~/db";
-import {
-  outboxEvents,
-  pushSends,
-  pushSubscriptions,
-  users,
-} from "~/db/schema";
+import { outboxEvents, pushSends, pushSubscriptions, users } from "~/db/schema";
 import { definitions, shorten } from "./definitions.server";
 import { isEmail } from "./email.server";
 import type { NotificationText } from "./feed";
 import type { Transaction } from "./outbox.server";
-import { pushKeys, sendPush } from "./push-services.server";
+import { reportPushProblems, type PushAnswer } from "./push-problems.server";
+import {
+  pushKeys,
+  sendPush,
+  serviceOf,
+  type PushMessage,
+} from "./push-services.server";
+import { givesUpAt, nextTryAfter } from "./retries.server";
 
 // Sent side by side. The rest wait for the next run, as events do.
 const PUSHES_PER_RUN = 50;
@@ -54,50 +56,112 @@ export function savePushes(tx: Transaction, event: OutboxEvent) {
     .run();
 }
 
-/** Sends the pushes that are waiting, oldest event first. */
+type Subscription = typeof pushSubscriptions.$inferSelect;
+
+/** Sends the pushes that are due: new ones first, then those tried before. */
 export async function sendPushes(now: Date) {
-  const waiting = db
-    .select({ event: outboxEvents, to: pushSubscriptions })
+  const due = db
+    .select({ send: pushSends, event: outboxEvents, to: pushSubscriptions })
     .from(pushSends)
     .innerJoin(outboxEvents, eq(pushSends.eventId, outboxEvents.id))
     .innerJoin(
       pushSubscriptions,
       eq(pushSends.subscriptionId, pushSubscriptions.id)
     )
-    .orderBy(asc(outboxEvents.occurredAt))
+    .where(
+      or(
+        isNull(pushSends.nextTryAt),
+        lte(pushSends.nextTryAt, now.toISOString())
+      )
+    )
+    .orderBy(asc(pushSends.nextTryAt), asc(outboxEvents.occurredAt))
     .limit(PUSHES_PER_RUN)
     .all();
 
+  const answers: PushAnswer[] = [];
   await Promise.all(
-    waiting.map(async ({ event, to }) => {
-      const problem = await tryPush(event, to, now);
-      if (problem !== null) {
-        // The host only: the rest of the address is a secret.
+    due.map(({ send, event, to }) =>
+      sendOne(send, event, to, { now, answers }).catch((error: unknown) => {
+        const name = error instanceof Error ? error.name : "unknown error";
         console.error(
-          `[notifications] Couldn't push ${event.type} ${event.id} through ${new URL(to.endpoint).host}: ${problem}`
+          `[notifications] Couldn't handle the push of ${event.type} ${event.id}: ${name}`
         );
-      }
-      // Each push gets one try.
-      db.delete(pushSends)
-        .where(
-          and(
-            eq(pushSends.eventId, event.id),
-            eq(pushSends.subscriptionId, to.id)
-          )
-        )
-        .run();
-    })
+      })
+    )
   );
+  reportPushProblems(answers, now);
 }
 
-/** What went wrong, or null if nothing did. */
-async function tryPush(
+async function sendOne(
+  send: typeof pushSends.$inferSelect,
   event: OutboxEvent,
-  to: typeof pushSubscriptions.$inferSelect,
-  now: Date
+  to: Subscription,
+  { now, answers }: { now: Date; answers: PushAnswer[] }
 ) {
+  const isThisOne = and(
+    eq(pushSends.eventId, event.id),
+    eq(pushSends.subscriptionId, to.id)
+  );
+  const drop = () => db.delete(pushSends).where(isThisOne).run();
+  // The service only: the rest of the address is a secret.
+  const service = serviceOf(to.endpoint);
+  const name = `${event.type} ${event.id} through ${service}`;
+
   const keys = pushKeys();
-  if (!keys || isEmail(event.type)) return null;
+  // The service refuses a push to a browser that subscribed with another key.
+  if (!keys || to.vapidPublicKey !== keys.publicKey) {
+    drop();
+    return;
+  }
+
+  const firstTriedAt = send.firstTriedAt ?? now.toISOString();
+  if (now >= givesUpAt(firstTriedAt)) {
+    drop();
+    console.error(`[notifications] Gave up on pushing ${name}`);
+    return;
+  }
+
+  const update = (values: Partial<typeof pushSends.$inferInsert>) =>
+    db.update(pushSends).set(values).where(isThisOne).run();
+  const nextTryAt = (notBefore: Date | null) =>
+    nextTryAfter(firstTriedAt, now, notBefore).toISOString();
+  // Saved before sending, so that a crash part-way counts as a try.
+  update({ firstTriedAt, nextTryAt: nextTryAt(null) });
+
+  const push = writePush(event, now);
+  if (!push) {
+    drop();
+    return;
+  }
+  const result = await sendPush(to, push.message, {
+    keys,
+    secondsLeft: push.secondsLeft,
+    now,
+  });
+  answers.push({ service, eventId: event.id, result });
+  if (result.outcome === "accepted") {
+    drop();
+    return;
+  }
+
+  console.error(`[notifications] Couldn't push ${name}: ${result.reason}`);
+  if (result.outcome === "unavailable") {
+    update({
+      nextTryAt: nextTryAt(result.retryAfter),
+      lastError: result.reason,
+    });
+  } else if (result.outcome === "forgotten") {
+    // Its other pushes go with it. The browser subscribes again by itself.
+    db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, to.id)).run();
+  } else {
+    // The same push would be rejected again.
+    drop();
+  }
+}
+
+/** Null if there's nothing to push, or it's too old by now. */
+function writePush(event: OutboxEvent, now: Date) {
+  if (isEmail(event.type)) return null;
   const { push } = definitions[event.type];
   if (!push) return null;
 
@@ -105,20 +169,12 @@ async function tryPush(
   const secondsLeft = Math.floor((staleAt - now.getTime()) / 1000);
   if (secondsLeft <= 0) return null;
 
-  try {
-    const { ok, status } = await sendPush(
-      to,
-      {
-        event: event.id,
-        title: "Cadence",
-        body: shorten(toPlainText(push.text(event.payload)), LONGEST_BODY),
-      },
-      { keys, secondsLeft }
-    );
-    return ok ? null : String(status);
-  } catch (error) {
-    return error instanceof Error ? error.name : "unknown error";
-  }
+  const message: PushMessage = {
+    event: event.id,
+    title: "Cadence",
+    body: shorten(toPlainText(push.text(event.payload)), LONGEST_BODY),
+  };
+  return { message, secondsLeft };
 }
 
 function toPlainText(text: NotificationText) {

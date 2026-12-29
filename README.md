@@ -150,6 +150,8 @@ Make a separate pair for each environment, and back up production's in a passwor
 
 Push belongs to one person in one browser. It stops there when they sign out or someone else signs in, and comes back when they return, unless they turned it off.
 
+A push that a service doesn't take is tried again for up to 24 hours. The developer is alerted if a service rejects our keys or the push itself, or if no push has got through for an hour.
+
 Push works only over HTTPS or on `localhost`. The push services are given `APP_URL` as the address to contact about problems, or this repo's address if that isn't `https`.
 
 ### Changing the workflows
