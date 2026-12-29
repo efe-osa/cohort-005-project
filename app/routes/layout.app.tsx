@@ -3,8 +3,8 @@ import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
-import { getCurrentUserId, getDevCountry } from "~/lib/session";
-import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
+import { getDevUIData } from "~/lib/dev-ui.server";
+import { getCurrentUserId } from "~/lib/session";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "~/db";
 import {
@@ -18,10 +18,6 @@ import {
   TeamMemberRole,
   LessonProgressStatus,
 } from "~/db/schema";
-
-function getAllUsers() {
-  return db.select().from(users).all();
-}
 
 function getUserById(id: number) {
   return db.select().from(users).where(eq(users.id, id)).get();
@@ -172,11 +168,8 @@ function getRecentlyProgressedCourses(userId: number, limit: number = 3) {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const users = getAllUsers();
   const currentUserId = await getCurrentUserId(request);
   const currentUser = currentUserId ? getUserById(currentUserId) : null;
-  const devCountry = await getDevCountry(request);
-  const countryTierInfo = getCountryTierInfo(devCountry);
 
   const recentCourses = currentUserId
     ? getRecentlyProgressedCourses(currentUserId).map((course) => {
@@ -199,7 +192,6 @@ export async function loader({ request }: Route.LoaderArgs) {
     : [];
 
   return {
-    users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
           id: currentUser.id,
@@ -209,21 +201,16 @@ export async function loader({ request }: Route.LoaderArgs) {
         }
       : null,
     recentCourses,
-    devCountry,
-    countryTierInfo,
-    countries: COUNTRIES,
+    devUI: await getDevUIData(request),
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
   };
 }
 
 export default function AppLayout({ loaderData }: Route.ComponentProps) {
   const {
-    users,
     currentUser,
     recentCourses,
-    devCountry,
-    countryTierInfo,
-    countries,
+    devUI,
     isTeamAdmin: userIsTeamAdmin,
   } = loaderData;
 
@@ -237,13 +224,9 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
       <main className="flex-1 overflow-y-auto">
         <Outlet />
       </main>
-      <DevUI
-        users={users}
-        currentUser={currentUser}
-        devCountry={devCountry}
-        countryTierInfo={countryTierInfo}
-        countries={countries}
-      />
+      {import.meta.env.DEV && devUI && (
+        <DevUI currentUser={currentUser} {...devUI} />
+      )}
       <Toaster position="bottom-right" richColors closeButton />
     </div>
   );

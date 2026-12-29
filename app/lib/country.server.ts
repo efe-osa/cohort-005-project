@@ -1,15 +1,17 @@
 import { getSession } from "~/lib/session";
 
 // ─── Country Resolution ───
-// Layered approach: (1) dev session override, (2) CF-IPCountry header, (3) ip-api.com fallback.
+// Layered approach: (1) dev session override (development only), (2) CF-IPCountry header, (3) ip-api.com fallback.
 // Returns a 2-letter ISO country code or null.
 
 export async function resolveCountry(request: Request): Promise<string | null> {
-  // 1. Dev session override
-  const session = await getSession(request);
-  const devCountry = session.get("devCountry");
-  if (typeof devCountry === "string" && devCountry.length === 2) {
-    return devCountry.toUpperCase();
+  // 1. Dev session override. Production ignores one left in a cookie.
+  if (import.meta.env.DEV) {
+    const session = await getSession(request);
+    const devCountry = session.get("devCountry");
+    if (typeof devCountry === "string" && devCountry.length === 2) {
+      return devCountry.toUpperCase();
+    }
   }
 
   // 2. Cloudflare CF-IPCountry header

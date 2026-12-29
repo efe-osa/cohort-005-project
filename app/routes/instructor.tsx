@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCurrentUserId } from "~/lib/session";
+import { signInMessage } from "~/lib/sign-in-message";
 import {
   Card,
   CardContent,
@@ -74,7 +75,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
-    throw data("Select a user from the DevUI panel to view your courses.", {
+    throw data(signInMessage("to view your courses"), {
       status: 401,
     });
   }
@@ -289,7 +290,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else if (error.status === 403) {
       title = "Access denied";
       message =

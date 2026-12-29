@@ -51,6 +51,7 @@ import {
 } from "~/lib/ppp";
 import { parseFormData } from "~/lib/validation";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
+import { signInMessage } from "~/lib/sign-in-message";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
 
 type RefundablePurchase = ReturnType<typeof listRefundablePurchases>[number];
@@ -1126,7 +1127,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else {
       title = `Error ${error.status}`;
       message = typeof error.data === "string" ? error.data : error.statusText;
