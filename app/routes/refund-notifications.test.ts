@@ -611,10 +611,10 @@ describe("refund emails", () => {
 
     expect(emailsSent()).toEqual([]);
     expect(logged()).toContain(
-      `refund-requested-email for Refund Request ${id}`
+      `refund-request-made-email for Refund Request ${id}`
     );
     expect(logged()).toContain(
-      `refund-declined-email for Refund Request ${id}`
+      `refund-request-declined-email for Refund Request ${id}`
     );
     for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
       expect(logged()).not.toContain(detail);
@@ -676,7 +676,7 @@ describe("refund emails", () => {
       knock.state = "up";
       knock.forgetKeys();
       const { output } = await repairCommand(["list"]);
-      const id = /(\w{32}).*refund-requested-email/.exec(output)?.[1];
+      const id = /(\w{32}).*refund-request-made-email/.exec(output)?.[1];
       if (!id) throw new Error("The email isn't listed as failed.");
       return id;
     }

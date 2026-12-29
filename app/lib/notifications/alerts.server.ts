@@ -2,8 +2,10 @@ import { asc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "~/db";
 import { developerAlerts } from "~/db/schema";
+import { errorName } from "./errors.server";
 import { prepareOnce } from "./prepared.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
+import { missingSettings } from "./settings.server";
 
 // Tells the developer that something needs them. The only file that talks to
 // Resend: alerts don't go through Knock, because Knock may be what's broken.
@@ -13,10 +15,8 @@ const RESEND_URL = "https://api.resend.com/emails";
 /** Works without a domain, but only to the Resend account's own address. */
 const DEFAULT_SENDER = "Cadence <onboarding@resend.dev>";
 
-const SETTINGS = ["RESEND_API_KEY", "ALERT_EMAIL_ADDRESS"] as const;
-
-export function missingAlertSettings(): string[] {
-  return SETTINGS.filter((name) => !process.env[name]);
+export function missingAlertSettings() {
+  return missingSettings(["RESEND_API_KEY", "ALERT_EMAIL_ADDRESS"]);
 }
 
 /** It must hold no names, addresses, amounts or reasons. */
@@ -104,7 +104,7 @@ async function email(alert: typeof developerAlerts.$inferSelect) {
     const body = errorSchema.safeParse(await response.json().catch(() => null));
     return `${response.status} ${body.success ? body.data.name : "unknown"}`;
   } catch (error) {
-    return error instanceof Error ? error.name : "unknown error";
+    return errorName(error);
   }
 }
 

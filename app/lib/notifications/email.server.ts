@@ -1,5 +1,6 @@
-import type { outboxEvents } from "~/db/schema";
+import { z } from "zod";
 import { EmailType } from "~/db/schema";
+import type { OutboxEvent } from "./outbox.server";
 
 // The refund emails: who may get one, and what is logged about the rest. Their
 // text is written in `refunds.server.ts` and saved in the outbox.
@@ -7,13 +8,20 @@ import { EmailType } from "~/db/schema";
 /** The one workflow at Knock that sends every refund email. */
 export const EMAIL_WORKFLOW = "refund-email";
 
+const contentSchema = z.object({
+  refund_request_id: z.number(),
+  subject: z.string(),
+  text: z.string(),
+  link: z.string(),
+});
+
 /** What an email saves in the outbox, and what its workflow's template uses. */
-export type EmailContent = {
-  refund_request_id: number;
-  subject: string;
-  text: string;
-  link: string;
-};
+export type EmailContent = z.infer<typeof contentSchema>;
+
+/** Not for one that was skipped, which keeps only its Refund Request. */
+export function emailContentOf(event: OutboxEvent): EmailContent {
+  return contentSchema.parse(event.payload);
+}
 
 const DEVELOPMENT_URL = "http://localhost:5173";
 
@@ -64,11 +72,8 @@ export function mayReceiveEmail(address: string) {
 }
 
 /** Logs an email that won't be sent. Only development shows what it said. */
-export function logUnsentEmail(
-  event: typeof outboxEvents.$inferSelect,
-  why: string
-) {
-  const { refund_request_id, subject, text, link } = event.payload;
+export function logUnsentEmail(event: OutboxEvent, why: string) {
+  const { refund_request_id, subject, text, link } = emailContentOf(event);
   console.log(
     `[email] Not sent, because ${why}: ${event.type} for Refund Request ${refund_request_id}`
   );

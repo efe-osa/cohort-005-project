@@ -403,7 +403,7 @@ describe("an empty feed", () => {
 
     startDiscussion();
 
-    expect(await waiting(base.instructor.id)).toBe("questions");
+    expect(await waiting(base.instructor.id)).toBe("discussions");
     expect(await waiting(other)).toBeNull();
     expect(await waiting(userId)).toBeNull();
   });

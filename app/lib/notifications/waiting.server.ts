@@ -27,7 +27,7 @@ export function findWaiting(userId: number): Waiting | null {
     user?.role === UserRole.Instructor &&
     getUnansweredQuestions(userId).length > 0
   ) {
-    return "questions";
+    return "discussions";
   }
   return null;
 }

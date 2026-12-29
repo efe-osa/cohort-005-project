@@ -27,7 +27,9 @@ import {
 } from "~/lib/notifications/feed";
 import {
   EVERY_TYPE_OFF,
+  NO_PUSH,
   NOTIFICATION_SETTINGS_LINK,
+  PUSH_HELP,
 } from "~/lib/notifications/push";
 import { cn, formatRelativeTime } from "~/lib/utils";
 
@@ -138,10 +140,8 @@ const pushLines: Record<PushStatus, string | null> = {
   failed: null,
   on: "Push is on in this browser",
   off: "Push is off in this browser",
-  blocked: "Push is blocked in this browser",
+  ...NO_PUSH,
   unsupported: "Push isn't available in this browser",
-  "ios-unsupported": "Push isn't available on iPhone or iPad yet",
-  "not-set-up": "Push isn't set up here",
 };
 
 /**
@@ -162,14 +162,13 @@ function PushLine({ onOpen }: { onOpen: () => void }) {
           onClick={onOpen}
           className="flex items-center text-muted-foreground max-md:min-h-11 hover:text-foreground"
         >
-          Get told on this device, even when Cadence is closed.
+          {PUSH_HELP}
         </Link>
       </PushOffer>
     );
   }
-  const everyTypeIsOff = push.choices.every(({ on }) => !on);
   const line =
-    push.status === "on" && everyTypeIsOff
+    push.status === "on" && push.everyTypeIsOff
       ? EVERY_TYPE_OFF
       : pushLines[push.status];
   if (!line) return null;
@@ -237,11 +236,11 @@ export function FeedContents({
 
 const waitingLinks: Record<Waiting, { text: string; to: string }> = {
   "refund-requests": {
-    text: "See the Refund Requests waiting for review",
+    text: "See the refund requests waiting for review",
     to: "/admin/refunds",
   },
-  questions: {
-    text: "See the Questions waiting for an answer",
+  discussions: {
+    text: "See the discussions waiting for a reply",
     to: "/instructor/questions",
   },
 };

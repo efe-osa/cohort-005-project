@@ -1,8 +1,9 @@
 import { and, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, refundRequests } from "~/db/schema";
-import { EMAIL_WORKFLOW, isEmail } from "./email.server";
+import { EMAIL_WORKFLOW, emailContentOf, isEmail } from "./email.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import type { OutboxEvent } from "./outbox.server";
 import { prepareOnce } from "./prepared.server";
 
 // Finds out which refund emails never arrived. Knock taking one says nothing
@@ -85,15 +86,14 @@ function recordUndelivered(eventId: string, now: Date) {
  * Sets whether the refund review screen says that this email didn't arrive. Does
  * nothing for a Notification.
  */
-export function showAsUndelivered(
-  event: typeof outboxEvents.$inferSelect,
-  undelivered: boolean
-) {
+export function showAsUndelivered(event: OutboxEvent, undelivered: boolean) {
   const { type } = event;
-  const requestId = event.payload.refund_request_id;
-  if (!isEmail(type) || typeof requestId !== "number") return;
+  if (!isEmail(type)) return;
 
-  const isThisOne = eq(refundRequests.id, requestId);
+  const isThisOne = eq(
+    refundRequests.id,
+    emailContentOf(event).refund_request_id
+  );
   const request = db
     .select({ undeliveredEmails: refundRequests.undeliveredEmails })
     .from(refundRequests)

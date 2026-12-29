@@ -1,13 +1,13 @@
 import { createECDH } from "node:crypto";
 import { generateRequestDetails, getVapidHeaders } from "web-push";
+import { errorName } from "./errors.server";
+import { missingSettings } from "./settings.server";
 
 // The only file that talks to the push services: Google's, Mozilla's, Apple's
 // and Microsoft's. Which one is up to the browser.
 
-const SETTINGS = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"] as const;
-
-export function missingPushSettings(): string[] {
-  return SETTINGS.filter((name) => !process.env[name]);
+export function missingPushSettings() {
+  return missingSettings(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"]);
 }
 
 /** The keys if they can't sign a push, such as after a bad paste. */
@@ -116,7 +116,7 @@ export async function sendPush(
   try {
     request = writeRequest(to, message, options);
   } catch (error) {
-    return { outcome: "not-sent", reason: nameOf(error) };
+    return { outcome: "not-sent", reason: errorName(error) };
   }
   // Apart from the rest, because if this fails it's our fault, not the
   // browser's, and it fails for every push.
@@ -137,7 +137,11 @@ export async function sendPush(
     });
     await response.body?.cancel();
   } catch (error) {
-    return { outcome: "unavailable", reason: nameOf(error), retryAfter: null };
+    return {
+      outcome: "unavailable",
+      reason: errorName(error),
+      retryAfter: null,
+    };
   }
 
   const { ok, status, headers } = response;
@@ -149,10 +153,6 @@ export async function sendPush(
     return { outcome: "unavailable", reason, retryAfter };
   }
   return { outcome: "rejected", reason };
-}
-
-function nameOf(error: unknown) {
-  return error instanceof Error ? error.name : "unknown error";
 }
 
 /** The header holds a number of seconds or a date. */

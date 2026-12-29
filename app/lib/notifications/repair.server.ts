@@ -7,8 +7,10 @@ import {
   connectToKnock,
   describeKnockError,
   missingKnockSettings,
+  type KnockConnection,
 } from "./knock.server";
-import { acceptEvent } from "./outbox.server";
+import { acceptEvent, type OutboxEvent } from "./outbox.server";
+import { DAY_MS } from "./time";
 
 const USAGE = `Usage:
   npm run notifications list            Show the events that failed
@@ -19,7 +21,7 @@ An email first tried over 30 days ago can't be looked up in Knock. To send it
 anyway, and risk sending it twice:
   npm run notifications -- resend <id> --force`;
 
-const KNOCK_LOG_MS = 30 * 24 * 60 * 60_000;
+const KNOCK_LOG_MS = 30 * DAY_MS;
 
 type Result = { ok: boolean; output: string };
 
@@ -43,9 +45,14 @@ export async function repairCommand(
     return { ok: false, output: `No failed event has the id ${id}.` };
   }
   if (action === "resend") {
+    const knock = connectToKnock();
+    if (!knock) {
+      const missing = missingKnockSettings().join(", ");
+      return { ok: false, output: `Knock isn't set up. Missing: ${missing}` };
+    }
     return isEmail(event.type)
-      ? resendEmail(event, { force, now })
-      : resend(event, event.type, now);
+      ? resendEmail(knock, event, { force, now })
+      : resend(knock, event, event.type, now);
   }
 
   db.delete(outboxEvents).where(isFailed(id)).run();
@@ -69,17 +76,12 @@ function list(): Result {
 }
 
 async function resend(
-  event: typeof outboxEvents.$inferSelect,
+  knock: KnockConnection,
+  event: OutboxEvent,
   type: NotificationType,
   now: Date
 ): Promise<Result> {
   const { id, recipients } = event;
-  const knock = connectToKnock();
-  if (!knock) {
-    const missing = missingKnockSettings().join(", ");
-    return { ok: false, output: `Knock isn't set up. Missing: ${missing}` };
-  }
-
   try {
     // Knock's message log only goes back 30 days, but feeds are kept for good.
     // Knock takes an event for everyone or no one, so one feed with it is enough.
@@ -93,10 +95,7 @@ async function resend(
         // Its pushes are saved only once Knock is known to have it, so none has
         // been sent yet. Knock took it at one of the tries, not now.
         acceptEvent(event, new Date(event.firstTriedAt ?? now));
-        return {
-          ok: true,
-          output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
-        };
+        return notSentAgain(event);
       }
     }
     // The same key as before, so that running this twice in a row is safe even
@@ -117,16 +116,11 @@ async function resend(
  * the check of who may get real emails is made in one place.
  */
 async function resendEmail(
-  event: typeof outboxEvents.$inferSelect,
+  knock: KnockConnection,
+  event: OutboxEvent,
   { force, now }: { force: boolean; now: Date }
 ): Promise<Result> {
   const { id, type } = event;
-  const knock = connectToKnock();
-  if (!knock) {
-    const missing = missingKnockSettings().join(", ");
-    return { ok: false, output: `Knock isn't set up. Missing: ${missing}` };
-  }
-
   let knockHasIt: boolean;
   try {
     knockHasIt = await knock.hasLogged(id);
@@ -151,10 +145,7 @@ async function resendEmail(
         .run();
       showAsUndelivered(event, false);
     });
-    return {
-      ok: true,
-      output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
-    };
+    return notSentAgain(event);
   }
 
   const firstTriedAt = Date.parse(event.firstTriedAt ?? event.occurredAt);
@@ -183,6 +174,13 @@ async function resendEmail(
   return {
     ok: true,
     output: `The server will now send ${type} ${id}, and retry it for 24 hours. If its address isn't in REFUND_EMAIL_ADDRESSES, it is only logged.`,
+  };
+}
+
+function notSentAgain({ type, id }: OutboxEvent): Result {
+  return {
+    ok: true,
+    output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
   };
 }
 

@@ -7,6 +7,7 @@ import { definitions } from "./definitions.server";
 import { checkDeliveries, showAsUndelivered } from "./deliveries.server";
 import {
   EMAIL_WORKFLOW,
+  emailContentOf,
   isEmail,
   logUnsentEmail,
   mayReceiveEmail,
@@ -16,22 +17,25 @@ import {
   describeKnockError,
   rejectionBy,
 } from "./knock.server";
-import { acceptEvent } from "./outbox.server";
+import { acceptEvent, type OutboxEvent } from "./outbox.server";
 import { prepareOnce } from "./prepared.server";
 import { reportProblems } from "./problems.server";
 import { sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 import { forgetUnvisitedBrowsers } from "./subscriptions.server";
+import { daysAgo } from "./time";
 
 // Sent side by side, so that an event Knock is slow to answer can't hold up the
 // others. The rest wait for the next run, a second later, so a run is never
-// much longer than one slow answer.
+// much longer than two slow answers: one for these, and one for the pushes.
 const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends the events that are due, then the pushes
- * of those that Knock accepted, and tells the developer about any events that
- * keep failing. Tests call this themselves, with their own clock.
+ * One run of the background job. It sends the events that are due, then the
+ * pushes of those that Knock accepted, and tells the developer about anything
+ * that keeps failing. It also asks Knock which emails arrived, and deletes what
+ * is no longer needed, here and at Knock. Tests call this themselves, with their
+ * own clock.
  */
 export async function runJob({ now }: { now: Date }) {
   // First, so that nothing is pushed to them in this run.
@@ -76,7 +80,7 @@ async function sendDueEvents(now: Date) {
   );
 }
 
-async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
+async function sendEvent(event: OutboxEvent, now: Date) {
   const update = (values: Partial<typeof outboxEvents.$inferInsert>) =>
     db
       .update(outboxEvents)
@@ -98,7 +102,7 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     if (isEmail(event.type)) {
       logUnsentEmail(event, "Knock isn't set up here");
       // Skipped rows are never deleted, so nothing personal may stay in one.
-      const { refund_request_id } = event.payload;
+      const { refund_request_id } = emailContentOf(event);
       update({ payload: { refund_request_id }, emailAddress: null });
     } else {
       console.info(
@@ -153,8 +157,6 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
   acceptEvent({ ...event, recipients }, now);
 }
 
-const DAY_MS = 24 * 60 * 60_000;
-
 const oldEventsDeletion = prepareOnce(() =>
   db
     .delete(outboxEvents)
@@ -174,16 +176,14 @@ const oldEventsDeletion = prepareOnce(() =>
 );
 
 function deleteOldEvents(now: Date) {
-  const daysAgo = (days: number) =>
-    new Date(now.getTime() - days * DAY_MS).toISOString();
   oldEventsDeletion().run({
-    acceptedBefore: daysAgo(30),
-    triedBefore: daysAgo(90),
+    acceptedBefore: daysAgo(30, now),
+    triedBefore: daysAgo(90, now),
   });
 }
 
 /** The event's recipients, without any who have lost the role it was for. */
-function currentRecipients(event: typeof outboxEvents.$inferSelect) {
+function currentRecipients(event: OutboxEvent) {
   if (isEmail(event.type)) return event.recipients;
   const { recipientRole } = definitions[event.type];
   if (!recipientRole) return event.recipients;

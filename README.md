@@ -134,6 +134,8 @@ In production the server emails the developer through Resend, not Knock, and log
 | Knock is refusing something | At once, then not again until it has worked. Events are still retried. |
 | Given up on | Once nothing is left to give up on, or a day after the first |
 | Refund email not delivered | When found, at most once a day |
+| A push service is rejecting our pushes | At once, then not again until it has taken one |
+| No push has got through for an hour | Once per outage |
 
 To set it up, create an API key with **Sending access** in Resend, and on the production server set it as `RESEND_API_KEY` and your address as `ALERT_EMAIL_ADDRESS`. Until Cadence has a domain, that must be the Resend account's own address. With a domain, set `ALERT_EMAIL_FROM` too, such as `Cadence <alerts@your-domain>`.
 

@@ -2,17 +2,14 @@ import { and, asc, eq, isNotNull, isNull, max, or } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus } from "~/db/schema";
 import { raiseAlert, type Alert } from "./alerts.server";
-import { isEmail } from "./email.server";
+import { emailContentOf, isEmail } from "./email.server";
 import { prepareOnce } from "./prepared.server";
+import type { OutboxEvent } from "./outbox.server";
 import { trackOutages } from "./outages.server";
+import { daysAgo, HOUR_MS } from "./time";
 
 // Decides when the developer needs to hear about the outbox. What it writes
 // holds event ids, types, times, errors and Refund Request numbers only.
-
-const HOUR_MS = 60 * 60_000;
-const DAY_MS = 24 * HOUR_MS;
-
-type OutboxEvent = typeof outboxEvents.$inferSelect;
 
 // One query, because this runs every second and mostly finds nothing.
 const eventsToReport = prepareOnce(() =>
@@ -125,7 +122,7 @@ function reportLosses(
   now: Date
 ) {
   const { undelivered, mayLoseMore } = lost;
-  const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
+  const dayAgo = daysAgo(1, now);
   const listsGaveUp =
     !mayLoseMore ||
     lost.gaveUp.some(({ gaveUpAt }) => gaveUpAt !== null && gaveUpAt <= dayAgo);
@@ -203,15 +200,15 @@ const MOST_LISTED = 50;
 function list(events: OutboxEvent[]) {
   const lines = events
     .slice(0, MOST_LISTED)
-    .map(({ id, type, occurredAt, lastError, payload }) =>
+    .map((event) =>
       [
-        id,
-        occurredAt,
-        type,
-        ...(isEmail(type)
-          ? [`Refund Request ${payload.refund_request_id}`]
+        event.id,
+        event.occurredAt,
+        event.type,
+        ...(isEmail(event.type)
+          ? [`Refund Request ${emailContentOf(event).refund_request_id}`]
           : []),
-        ...(lastError === null ? [] : [lastError]),
+        ...(event.lastError === null ? [] : [event.lastError]),
       ].join("  ")
     );
   if (events.length > MOST_LISTED) {

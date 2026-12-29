@@ -1,15 +1,15 @@
 import Knock from "@knocklabs/node";
 import { z } from "zod";
+import { errorName } from "./errors.server";
+import { missingSettings } from "./settings.server";
 
 // The only file that talks to Knock.
 
 // The account is in the EU, and the SDK's default is the US address.
 const KNOCK_URL = "https://api.eu.knock.app";
 
-const SETTINGS = ["KNOCK_API_KEY", "KNOCK_FEED_CHANNEL_ID"] as const;
-
-export function missingKnockSettings(): string[] {
-  return SETTINGS.filter((name) => !process.env[name]);
+export function missingKnockSettings() {
+  return missingSettings(["KNOCK_API_KEY", "KNOCK_FEED_CHANNEL_ID"]);
 }
 
 /** Null if Knock isn't set up here. */
@@ -142,6 +142,8 @@ export function connectToKnock() {
   };
 }
 
+export type KnockConnection = NonNullable<ReturnType<typeof connectToKnock>>;
+
 const feedSchema = z.object({
   entries: z.array(
     z.object({
@@ -185,5 +187,5 @@ export function describeKnockError(error: unknown) {
     const body = z.object({ code: z.string() }).safeParse(error.error);
     return `${error.status} ${body.success ? body.data.code : "unknown"}`;
   }
-  return error instanceof Error ? error.name : "unknown error";
+  return errorName(error);
 }

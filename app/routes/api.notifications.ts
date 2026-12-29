@@ -30,7 +30,12 @@ export async function loader({ request, url }: Route.LoaderArgs) {
   const search = searchSchema.safeParse(Object.fromEntries(url.searchParams));
   if (!search.success) throw data("Invalid request", { status: 400 });
 
-  return readFeed(userId, { tab: search.data.tab });
+  const feed = await readFeed(userId, { tab: search.data.tab });
+  // The app's layout gets this as a value, because it can go on without a feed.
+  if (feed.status === "failed") {
+    throw data("Couldn't load your Notifications", { status: 503 });
+  }
+  return feed;
 }
 
 export async function action({ request }: Route.ActionArgs) {

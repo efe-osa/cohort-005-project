@@ -425,7 +425,9 @@ describe("sending events", () => {
     await runJob({ now });
     knock.state = "down";
     await runJob({ now: new Date(now.getTime() + 60_000) });
-    expect((await openFeed(learnerId)).status).toBe("failed");
+    expect(await responseOf(openFeed(learnerId))).toMatchObject({
+      status: 503,
+    });
 
     vi.stubEnv("KNOCK_API_KEY", "sk_test_fake");
     knock.state = "accepts-then-breaks";

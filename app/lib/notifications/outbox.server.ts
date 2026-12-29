@@ -15,6 +15,8 @@ import { savePushes } from "./pushes.server";
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+export type OutboxEvent = typeof outboxEvents.$inferSelect;
+
 /**
  * Saves an event for the background job to send. Call it in the transaction
  * that makes the change, so that neither can happen without the other.
@@ -96,10 +98,7 @@ export function saveEmail(
  * Together, so that a crash can't lose them. `event` is as it was last read: if
  * it has another status by now, nothing happens, so its pushes are saved once.
  */
-export function acceptEvent(
-  event: typeof outboxEvents.$inferSelect,
-  acceptedAt: Date
-) {
+export function acceptEvent(event: OutboxEvent, acceptedAt: Date) {
   db.transaction(
     (tx) => {
       const { changes } = tx

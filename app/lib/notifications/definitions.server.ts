@@ -4,8 +4,6 @@ import { db } from "~/db";
 import {
   courses,
   CourseStatus,
-  lessons,
-  modules,
   NotificationType,
   PushType,
   purchases,
@@ -14,7 +12,9 @@ import {
   users,
 } from "~/db/schema";
 import { commentLink } from "~/lib/comments";
+import { getCourseForLesson } from "~/lib/lessons.server";
 import { refundRequestLink } from "~/lib/refunds";
+import { formatAmount } from "~/lib/utils";
 import type { Area, NotificationText } from "./feed";
 
 // What each Notification says and does. Names and titles are looked up every
@@ -103,7 +103,7 @@ export const definitions = {
     push: { type: PushType.Replies, keepForDays: 3 },
     describe({ replier_id, comment_id, lesson_id }) {
       const who = { strong: nameOf(replier_id) };
-      const lesson = findLesson(lesson_id);
+      const lesson = getCourseForLesson(lesson_id);
       if (!lesson) {
         return { text: [who, " replied to your discussion"], link: "/courses" };
       }
@@ -111,7 +111,7 @@ export const definitions = {
         text: [
           who,
           " replied to your discussion on ",
-          { strong: lesson.title },
+          { strong: lesson.lessonTitle },
         ],
         link: commentLink(lesson.courseSlug, lesson_id, comment_id),
       };
@@ -129,7 +129,7 @@ export const definitions = {
     push: { type: PushType.NewDiscussions, keepForDays: 3 },
     describe({ starter_id, comment_id, lesson_id }) {
       const who = { strong: nameOf(starter_id) };
-      const lesson = findLesson(lesson_id);
+      const lesson = getCourseForLesson(lesson_id);
       if (!lesson) {
         return {
           text: [who, " started a discussion in your course"],
@@ -140,7 +140,7 @@ export const definitions = {
         text: [
           who,
           " started a discussion on ",
-          { strong: lesson.title },
+          { strong: lesson.lessonTitle },
           " in ",
           { strong: lesson.courseTitle },
         ],
@@ -307,11 +307,6 @@ function withCourseOf(requestId: number, text: string): NotificationText {
   return request ? [`${text} for `, { strong: request.courseTitle }] : [text];
 }
 
-/** An amount as it reads in a sentence: "$49", or "$49.50". */
-function formatAmount(cents: number) {
-  return `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
-}
-
 /** At most `limit` characters, cut between words, plus an ellipsis if cut. */
 export function shorten(text: string, limit: number) {
   // Split by character, so that an emoji is never cut in half.
@@ -343,20 +338,6 @@ function findCourseTitle(courseId: number) {
     .from(courses)
     .where(eq(courses.id, courseId))
     .get()?.title;
-}
-
-function findLesson(lessonId: number) {
-  return db
-    .select({
-      title: lessons.title,
-      courseTitle: courses.title,
-      courseSlug: courses.slug,
-    })
-    .from(lessons)
-    .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .innerJoin(courses, eq(modules.courseId, courses.id))
-    .where(eq(lessons.id, lessonId))
-    .get();
 }
 
 function findRefundRequest(requestId: number) {

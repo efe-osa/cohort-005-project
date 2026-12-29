@@ -17,10 +17,9 @@ import {
 import type { Transaction } from "./outbox.server";
 import { prepareOnce } from "./prepared.server";
 import { gapAfter, givesUpAt } from "./retries.server";
+import { DAY_MS } from "./time";
 
 // Removes someone's Notification data when their account goes.
-
-const DAY_MS = 24 * 60 * 60_000;
 
 // Knock allows 5 a second. The rest wait for the next run, a second later.
 const DELETIONS_PER_RUN = 5;

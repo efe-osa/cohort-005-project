@@ -54,7 +54,7 @@ export type FeedItem = {
 export type OlderItems = { items: FeedItem[]; next: string | null };
 
 /** Work that was already there before Notifications were. */
-export type Waiting = "refund-requests" | "questions";
+export type Waiting = "refund-requests" | "discussions";
 
 export type Feed =
   | {

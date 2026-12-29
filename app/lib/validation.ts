@@ -1,5 +1,5 @@
 import { data } from "react-router";
-import type { z } from "zod";
+import { z } from "zod";
 
 type ParseSuccess<T> = { success: true; data: T };
 type ParseFailure = {
@@ -49,6 +49,14 @@ export function parseParams<T extends z.ZodType>(
   }
 
   throw data("Invalid parameters", { status: 400 });
+}
+
+const idSchema = z.coerce.number().int().positive();
+
+/** The id that a link carries in this search parameter. Null if it has none. */
+export function readLinkedId(url: string, param: string) {
+  const parsed = idSchema.safeParse(new URL(url).searchParams.get(param));
+  return parsed.success ? parsed.data : null;
 }
 
 /**

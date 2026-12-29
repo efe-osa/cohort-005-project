@@ -13,8 +13,8 @@ import {
   assertValidBody,
   createComment,
   getCommentById,
-  getCourseForLesson,
 } from "~/lib/comments.server";
+import { getCourseForLesson } from "~/lib/lessons.server";
 import { db } from "~/db";
 import {
   categories,
@@ -59,16 +59,13 @@ import { YouTubePlayer } from "~/components/youtube-player";
 import { data, isRouteErrorResponse } from "react-router";
 import { z } from "zod";
 import { COUNTRIES } from "~/lib/ppp";
-import { parseFormData, parseParams } from "~/lib/validation";
+import { parseFormData, parseParams, readLinkedId } from "~/lib/validation";
 import { signInMessage } from "~/lib/sign-in-message";
 
 const lessonParamsSchema = z.object({
   slug: z.string().min(1),
   lessonId: z.coerce.number().int(),
 });
-
-// See commentLink. Coerced, so the parameter can be missing or nonsense.
-const linkedCommentSchema = z.coerce.number().int().positive();
 
 const markCompleteSchema = z.object({
   intent: z.literal("mark-complete"),
@@ -378,16 +375,12 @@ function getLessonThread(lessonId: number): ThreadComment[] {
   return topLevel.filter((c) => !c.deleted || c.replies.length > 0);
 }
 
-/** The comment a link asked for, or null if the thread doesn't show it. */
+/** The comment a commentLink asked for, or null if the thread doesn't show it. */
 function findLinkedCommentId(url: string, thread: RenderedComment[]) {
-  const parsed = linkedCommentSchema.safeParse(
-    new URL(url).searchParams.get("comment")
-  );
-  if (!parsed.success) return null;
-
+  const asked = readLinkedId(url, "comment");
   const linked = thread
     .flatMap((comment) => [comment, ...comment.replies])
-    .find((comment) => comment.id === parsed.data && !comment.deleted);
+    .find((comment) => comment.id === asked && !comment.deleted);
   return linked?.id ?? null;
 }
 
