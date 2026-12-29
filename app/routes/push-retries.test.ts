@@ -96,7 +96,9 @@ const turnOn = (browser: Browser) =>
   postPush(browser, { intent: "turn-on", ...browser.subscription });
 
 /** A browser where the Learner has push on. */
-async function learnersBrowser(service?: Parameters<FakePush["newBrowser"]>[0]) {
+async function learnersBrowser(
+  service?: Parameters<FakePush["newBrowser"]>[0]
+) {
   const browser = push.newBrowser(service);
   await turnOn(browser);
   return browser;
@@ -388,7 +390,9 @@ describe("a service rejecting our key or our push", () => {
       expect(resend.emails).toMatchObject([
         { subject: REJECTED, text: expect.stringContaining(String(status)) },
       ]);
-      expect(resend.emails[0].text).not.toContain(browser.subscription.endpoint);
+      expect(resend.emails[0].text).not.toContain(
+        browser.subscription.endpoint
+      );
 
       // The same push would be rejected again.
       await runBetween(start + MINUTE, start + 2 * HOUR, 5 * MINUTE);

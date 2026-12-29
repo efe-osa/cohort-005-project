@@ -109,8 +109,7 @@ function reportAllFailing(hasWorked: boolean, now: Date) {
       ({ firstTriedAt, service }) =>
         firstTriedAt !== null &&
         !accepted.some(
-          (row) =>
-            row.service === service && row.lastAcceptedAt >= firstTriedAt
+          (row) => row.service === service && row.lastAcceptedAt >= firstTriedAt
         )
     );
   const lastAcceptedAt = accepted

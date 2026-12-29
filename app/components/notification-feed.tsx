@@ -24,7 +24,10 @@ import {
   type NotificationText,
   type Waiting,
 } from "~/lib/notifications/feed";
-import { NOTIFICATION_SETTINGS_LINK } from "~/lib/notifications/push";
+import {
+  EVERY_TYPE_OFF,
+  NOTIFICATION_SETTINGS_LINK,
+} from "~/lib/notifications/push";
 import { cn, formatRelativeTime } from "~/lib/utils";
 
 const icons: Record<NotificationType, LucideIcon> = {
@@ -142,7 +145,13 @@ const pushLines: Record<PushStatus, string | null> = {
 
 /** Whether push is on in this browser. Links to the switch in Settings. */
 function PushLine({ onOpen }: { onOpen: () => void }) {
-  const line = pushLines[usePush()?.status ?? "checking"];
+  const push = usePush();
+  if (!push) return null;
+  const everyTypeIsOff = push.choices.every(({ on }) => !on);
+  const line =
+    push.status === "on" && everyTypeIsOff
+      ? EVERY_TYPE_OFF
+      : pushLines[push.status];
   if (!line) return null;
   return (
     <Link
