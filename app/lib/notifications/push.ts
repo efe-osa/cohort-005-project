@@ -1,4 +1,10 @@
+import type { PushType } from "~/db/schema";
+import type { Area } from "./feed";
+
 // What the browser gets about push. Safe to import from components.
+
+/** A type of push that someone could receive, and whether they want it. */
+export type PushChoice = { type: PushType; area: Area; on: boolean };
 
 export type PushSetup =
   | {
@@ -13,6 +19,10 @@ export type PushSetup =
     }
   /** There are no VAPID keys. Development only. */
   | { status: "not-set-up" };
+
+/** Shown in place of "Push is on" when nothing would ever be pushed. */
+export const EVERY_TYPE_OFF =
+  "Push is on in this browser, but every type is turned off";
 
 /** The answer to a subscription from a push service we don't know. */
 export const REFUSED_ADDRESS = 422;
