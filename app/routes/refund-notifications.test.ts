@@ -5,6 +5,7 @@ import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
+import { repairCommand } from "~/lib/notifications/repair.server";
 import * as feedRoute from "./api.notifications";
 import * as reviewRoute from "./admin.refunds";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -607,7 +608,7 @@ describe("refund emails", () => {
     expect(logged()).toContain(
       `refund-declined-email for Refund Request ${id}`
     );
-    for (const detail of ["@", "49", "Test", DECLINE_REASON]) {
+    for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
       expect(logged()).not.toContain(detail);
     }
   });
@@ -631,5 +632,110 @@ describe("refund emails", () => {
     vi.stubEnv("KNOCK_API_KEY", "sk_test_fake");
     await runJob({ now: new Date(now.getTime() + 3_600_000) });
     expect(emailsSent()).toEqual([]);
+  });
+
+  it("leave nothing personal behind when they aren't sent", async () => {
+    await decline(await makeRequest());
+    vi.stubEnv("KNOCK_API_KEY", undefined);
+    await runJob({ now: new Date() });
+
+    vi.stubEnv("REFUND_EMAIL_ADDRESSES", undefined);
+    const bea = addUser("Bea");
+    await makeRequest(bea);
+    await runJob({ now: new Date() });
+
+    // Skipped rows are never deleted, and show nowhere in Cadence.
+    const saved = JSON.stringify(
+      testDb.select().from(schema.outboxEvents).all()
+    );
+    for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
+      expect(saved).not.toContain(detail);
+    }
+  });
+
+  describe("that failed", () => {
+    const DAY = 24 * 60 * 60_000;
+    let start: number;
+
+    /** Fails the Buyer's confirmation. Gives the id the command lists. */
+    async function failAnEmail(state: typeof knock.state = "down") {
+      await makeRequest();
+      start = Date.now();
+      knock.state = state;
+      await runJob({ now: new Date(start) });
+      knock.state = "down";
+      await runJob({ now: new Date(start + DAY) });
+      knock.state = "up";
+      knock.forgetKeys();
+      const { output } = await repairCommand(["list"]);
+      const id = /(\w{32}).*refund-requested-email/.exec(output)?.[1];
+      if (!id) throw new Error("The email isn't listed as failed.");
+      return id;
+    }
+
+    const at = (days: number) => ({ now: new Date(start + days * DAY) });
+
+    it("are sent by the job once resent, with the same content", async () => {
+      const id = await failAnEmail();
+
+      expect(await repairCommand(["resend", id], at(2))).toMatchObject({
+        ok: true,
+      });
+      await runJob(at(2));
+
+      expect(emailsSent()).toMatchObject([
+        { idempotencyKey: id, recipients: [{ email: BUYER }] },
+      ]);
+      expect((await repairCommand(["list"])).output).not.toContain(id);
+    });
+
+    it("aren't resent if Knock has them", async () => {
+      const id = await failAnEmail("accepts-then-breaks");
+
+      const { ok, output } = await repairCommand(["resend", id], at(2));
+      await runJob(at(2));
+
+      expect(ok).toBe(true);
+      expect(output).toContain("already has");
+      expect(emailsSent()).toHaveLength(1);
+    });
+
+    it("are resent only by force once Knock's log no longer goes back that far", async () => {
+      const id = await failAnEmail("accepts-then-breaks");
+      knock.forgetMessages();
+
+      const refused = await repairCommand(["resend", id], at(31));
+      expect(refused.ok).toBe(false);
+      expect(refused.output).toContain("30 days");
+      expect(refused.output).toContain("--force");
+      await runJob(at(31));
+      expect(emailsSent()).toHaveLength(1);
+
+      expect(
+        await repairCommand(["resend", id, "--force"], at(31))
+      ).toMatchObject({ ok: true });
+      await runJob(at(31));
+      expect(emailsSent()).toHaveLength(2);
+    });
+
+    it("stay listed if Knock can't be asked, even by force", async () => {
+      const id = await failAnEmail();
+      knock.state = "down";
+
+      expect(
+        await repairCommand(["resend", id, "--force"], at(2))
+      ).toMatchObject({ ok: false });
+      expect((await repairCommand(["list"])).output).toContain(id);
+    });
+
+    it("still don't reach an address that's no longer allowed", async () => {
+      const id = await failAnEmail();
+      vi.stubEnv("REFUND_EMAIL_ADDRESSES", undefined);
+
+      await repairCommand(["resend", id], at(2));
+      await runJob(at(2));
+
+      expect(emailsSent()).toEqual([]);
+    });
   });
 });

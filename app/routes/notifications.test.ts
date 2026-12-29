@@ -90,10 +90,16 @@ async function discussions() {
   return comments;
 }
 
+/**
+ * A Discussion that was already there. Starting one through the page would also
+ * tell the instructor, which these tests aren't about.
+ */
 async function startDiscussion(userId = learnerId) {
-  await postOnLesson(userId, "How does this work?");
-  const ids = (await discussions()).map(({ id }) => id);
-  return Math.max(...ids);
+  return testDb
+    .insert(schema.comments)
+    .values({ userId, lessonId, body: "How does this work?" })
+    .returning()
+    .get().id;
 }
 
 /** Replies from the lesson page and gives back the Reply's id. */

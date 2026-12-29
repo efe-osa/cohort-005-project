@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, users } from "~/db/schema";
 import { definitions } from "./definitions.server";
@@ -9,11 +9,15 @@ import {
   mayReceiveEmail,
 } from "./email.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import { givesUpAt, nextTryAfter } from "./retries.server";
 
-const RETRY_AFTER_MS = 30_000;
+// Sent side by side, so that an event Knock is slow to answer can't hold up the
+// others. The rest wait for the next run, a second later, so a run is never
+// much longer than one slow answer.
+const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends every event that is due. Tests call this
+ * One run of the background job: sends the events that are due. Tests call this
  * themselves, with their own clock.
  */
 export async function runJob({ now }: { now: Date }) {
@@ -26,10 +30,21 @@ export async function runJob({ now }: { now: Date }) {
         lte(outboxEvents.nextTryAt, now.toISOString())
       )
     )
-    .orderBy(asc(outboxEvents.occurredAt))
+    .orderBy(asc(outboxEvents.nextTryAt))
+    .limit(EVENTS_PER_RUN)
     .all();
 
-  for (const event of due) await sendEvent(event, now);
+  await Promise.all(
+    due.map((event) =>
+      sendEvent(event, now).catch((error: unknown) => {
+        console.error(
+          `[notifications] Couldn't handle ${event.type} ${event.id}: ${describeKnockError(error)}`
+        );
+      })
+    )
+  );
+
+  deleteOldEvents(now);
 }
 
 async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
@@ -53,12 +68,24 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     update({ status: OutboxStatus.Skipped });
     if (isEmail(event.type)) {
       logUnsentEmail(event, "Knock isn't set up here");
+      // Skipped rows are never deleted, so nothing personal may stay in one.
+      const { refund_request_id } = event.payload;
+      update({ payload: { refund_request_id }, emailAddress: null });
     } else {
       console.info(
         `[notifications] Skipped ${event.type}, because Knock isn't set up here`,
         event.payload
       );
     }
+    return;
+  }
+
+  const firstTriedAt = event.firstTriedAt ?? now.toISOString();
+  if (now >= givesUpAt(firstTriedAt)) {
+    update({ status: OutboxStatus.Failed });
+    console.error(
+      `[notifications] Gave up on ${event.type} ${event.id}. See "Failed events" in README.md`
+    );
     return;
   }
 
@@ -73,8 +100,8 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
   // the recipients are fixed: Knock refuses a repeat with different ones.
   update({
     recipients,
-    firstTriedAt: event.firstTriedAt ?? now.toISOString(),
-    nextTryAt: new Date(now.getTime() + RETRY_AFTER_MS).toISOString(),
+    firstTriedAt,
+    nextTryAt: nextTryAfter(firstTriedAt, now).toISOString(),
   });
 
   try {
@@ -90,6 +117,28 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     return;
   }
   update({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() });
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+function deleteOldEvents(now: Date) {
+  const daysAgo = (days: number) =>
+    new Date(now.getTime() - days * DAY_MS).toISOString();
+
+  db.delete(outboxEvents)
+    .where(
+      or(
+        and(
+          eq(outboxEvents.status, OutboxStatus.Accepted),
+          lt(outboxEvents.acceptedAt, daysAgo(30))
+        ),
+        and(
+          eq(outboxEvents.status, OutboxStatus.Failed),
+          lt(outboxEvents.firstTriedAt, daysAgo(90))
+        )
+      )
+    )
+    .run();
 }
 
 /** The event's recipients, without any who have lost the role it was for. */

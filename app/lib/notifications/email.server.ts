@@ -45,11 +45,7 @@ export function mayReceiveEmail(address: string) {
   const allowed = (process.env.REFUND_EMAIL_ADDRESSES ?? "")
     .split(",")
     .map((entry) => entry.trim().toLowerCase());
-  // `env` is missing when a script runs this with `tsx`. That isn't production
-  // here, and isn't development below, so both fall on the safe side.
-  if (allowed.includes("everyone") && import.meta.env?.DEV === false) {
-    return true;
-  }
+  if (allowed.includes("everyone") && !import.meta.env.DEV) return true;
   return allowed.includes(address.toLowerCase());
 }
 
@@ -62,7 +58,7 @@ export function logUnsentEmail(
   console.log(
     `[email] Not sent, because ${why}: ${event.type} for Refund Request ${refund_request_id}`
   );
-  if (import.meta.env?.DEV) {
+  if (import.meta.env.DEV) {
     console.log(
       `[email] to=${event.emailAddress} subject=${subject}\n${text}\n\n${link}\n\n— The Cadence team`
     );

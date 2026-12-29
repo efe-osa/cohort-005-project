@@ -99,6 +99,7 @@ You don't need these yet, but you'll be asked for them along the way. Both have 
 | `npm run knock:push`         | Send the Knock workflows to Development      |
 | `npm run knock:promote`      | Promote them from Development to Production  |
 | `npm run knock:check`        | Check that Knock still behaves as we expect  |
+| `npm run notifications`      | List, resend or dismiss failed events        |
 | `npm run reset <slug>`       | Reset your repo to a lesson checkpoint       |
 | `npm run cherry-pick <slug>` | Cherry-pick a lesson's solution              |
 | `npm run pull`               | Merge the course repo's latest `main` in     |
@@ -123,6 +124,18 @@ The workflows live in `knock/`. Never edit them in Knock's dashboard. After chan
 2. `npm run knock:push` sends them to Development.
 3. Try them there, and run `npm run knock:check`. Run that check before updating Knock's SDK too. It sends a few made-up Notifications to whichever environment the key in `.env` belongs to, so use the Development key.
 4. `npm run knock:promote` promotes them to Production. Do this **before** deploying the code that needs them. It promotes everything committed in Development.
+
+### Failed events
+
+If Knock doesn't accept an event, the server retries it for 24 hours, then gives up and logs it. To repair one, run these on the server, in the folder that holds `data.db`. The server can stay up.
+
+- `npm run notifications list` shows the events that failed.
+- `npm run notifications resend <id>` looks for the event in Knock and sends it only if it isn't there.
+- `npm run notifications dismiss <id>` deletes it without sending it.
+
+A failed refund email is handed back to the server, which sends it. Knock can look up an email for only 30 days, so an older one might have been sent already. The command says so and does nothing, unless you add `--force`: `npm run notifications -- resend <id> --force`.
+
+A failed event leaves the list once it is resent or dismissed, or 90 days after it was first tried.
 
 ## Course Structure
 

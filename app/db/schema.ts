@@ -51,6 +51,10 @@ export enum TeamMemberRole {
 /** One per Notification. Also the key of its workflow at Knock. */
 export enum NotificationType {
   NewReply = "new-reply",
+  NewDiscussion = "new-discussion",
+  CourseStatusChanged = "course-status-changed",
+  SeatClaimed = "seat-claimed",
+  RoleChanged = "role-changed",
   NewRefundRequest = "new-refund-request",
   RefundRequestApproved = "refund-request-approved",
   RefundRequestDeclined = "refund-request-declined",
@@ -67,6 +71,8 @@ export enum OutboxStatus {
   /** Not accepted by Knock yet, whether or not it has been tried. */
   Pending = "pending",
   Accepted = "accepted",
+  /** Given up on. Only the repair command touches it from here. */
+  Failed = "failed",
   /** Knock isn't set up here, so it will never be sent. Development only. */
   Skipped = "skipped",
 }
