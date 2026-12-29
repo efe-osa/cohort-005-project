@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { useFetcher } from "react-router";
+import { useFetcher, useLocation } from "react-router";
 import { toast } from "sonner";
 import { MessageSquare, Pencil, Reply, Trash2 } from "lucide-react";
+import { PushOffer, usePushOffer } from "~/components/push-offer";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Textarea } from "~/components/ui/textarea";
 import { useLinkedElement } from "~/components/use-linked-element";
 import { UserAvatar } from "~/components/user-avatar";
+import { PushType } from "~/db/schema";
 import { cn, formatRelativeTime } from "~/lib/utils";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
 
@@ -51,6 +53,7 @@ function CommentForm({
   submitLabel,
   autoFocus,
   onDone,
+  onPosted,
 }: {
   intent: "create-comment" | "edit-comment";
   parentId?: number;
@@ -59,7 +62,9 @@ function CommentForm({
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
+  /** Closes the form. Without it there is no "Cancel". */
   onDone?: () => void;
+  onPosted?: () => void;
 }) {
   const fetcher = useFetcher<{ ok?: boolean; error?: string }>();
   const [body, setBody] = useState(defaultValue ?? "");
@@ -76,8 +81,10 @@ function CommentForm({
     if (fetcher.data.ok) {
       if (intent === "create-comment") setBody("");
       onDone?.();
+      onPosted?.();
     }
-    // onDone is recreated each render by callers; depending on it would loop.
+    // Callers recreate onDone and onPosted each render; depending on them would
+    // loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher.state, fetcher.data, intent]);
 
@@ -367,6 +374,13 @@ export function CommentThread({
     linkedCommentId === null ? null : commentElementId(linkedCommentId)
   );
 
+  // Where they last started a Discussion: this stays mounted between lessons.
+  const { pathname } = useLocation();
+  const [startedAt, setStartedAt] = useState<string | null>(null);
+  const isPushOffered =
+    usePushOffer(({ type }) => type === PushType.Replies) &&
+    startedAt === pathname;
+
   return (
     <Card className="mb-8">
       <CardContent className="p-6 max-md:p-3">
@@ -400,10 +414,21 @@ export function CommentThread({
 
         {canPost && (
           <div className="mt-6 border-t pt-6">
+            {isPushOffered && (
+              <PushOffer className="mb-6 rounded-md border bg-muted/50 p-3">
+                <p className="font-medium">
+                  Want to know when someone replies?
+                </p>
+                <p className="mt-1 text-muted-foreground">
+                  Get told on this device, even when Cadence is closed.
+                </p>
+              </PushOffer>
+            )}
             <CommentForm
               intent="create-comment"
               placeholder="Ask a question or share what you found..."
               submitLabel="Post comment"
+              onPosted={() => setStartedAt(pathname)}
             />
           </div>
         )}

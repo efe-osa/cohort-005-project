@@ -2,9 +2,10 @@ import { data } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/api.push";
 import { requireUserId } from "~/lib/access.server";
-import { pagePerson, STALE_PAGE } from "~/lib/notifications/push";
+import { pagePerson, REFUSALS, STALE_PAGE } from "~/lib/notifications/push";
 import {
   readPushSetup,
+  savePushRefusal,
   turnPushOff,
   turnPushOn,
   visitBrowser,
@@ -37,6 +38,11 @@ const actionSchema = z.discriminatedUnion("intent", [
     auth: bytes(16),
   }),
   z.object({ intent: z.literal("turn-off"), person }),
+  z.object({
+    intent: z.literal("answer"),
+    person,
+    answer: z.enum(REFUSALS),
+  }),
 ]);
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -62,6 +68,10 @@ export async function action({ request }: Route.ActionArgs) {
   if (parsed.data.intent === "turn-off") {
     await turnPushOff(request, userId);
     return data({ ok: true });
+  }
+  if (parsed.data.intent === "answer") {
+    const cookie = await savePushRefusal(request, userId, parsed.data.answer);
+    return data({ ok: true }, { headers: { "Set-Cookie": cookie } });
   }
   const { intent: _, person: __, ...subscription } = parsed.data;
   const cookie = await turnPushOn(request, userId, subscription);
