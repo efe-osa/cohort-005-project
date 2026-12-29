@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   Bell,
@@ -85,12 +85,12 @@ export function NotificationBell({ className }: { className?: string }) {
           aria-label="Notifications"
           className="z-50 flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-96 max-w-(--radix-popover-content-available-width) flex-col rounded-lg border bg-popover text-popover-foreground shadow-lg"
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3 max-md:py-0 max-md:min-h-11">
             <h2 className="text-sm font-semibold">Notifications</h2>
-            <MarkAllSeen className="text-xs font-medium text-muted-foreground hover:text-foreground" />
+            <MarkAllSeen className="text-xs font-medium text-muted-foreground hover:text-foreground max-md:min-h-11" />
           </div>
           <FeedTabs className="shrink-0 px-2" />
-          <div className="min-h-0 overflow-y-auto">
+          <div className="min-h-0 overflow-y-auto max-md:overscroll-contain">
             <FeedContents onLeave={() => setOpen(false)}>
               {(shown) => (
                 <ul>
@@ -112,7 +112,7 @@ export function NotificationBell({ className }: { className?: string }) {
             <Link
               to={fullPageLink(tab)}
               onClick={() => setOpen(false)}
-              className="shrink-0 rounded-b-lg border-t py-2.5 text-center text-sm font-medium hover:bg-accent"
+              className="shrink-0 rounded-b-lg border-t py-2.5 text-center text-sm font-medium hover:bg-accent max-md:py-3"
             >
               More
             </Link>
@@ -196,23 +196,39 @@ function Message({ children }: { children: ReactNode }) {
 /** Shows nothing for someone whose Notifications are all in one area. */
 export function FeedTabs({ className }: { className?: string }) {
   const state = useNotificationFeed();
-  if (state?.feed?.status !== "ready" || state.feed.tabs.length === 0) {
-    return null;
-  }
+  const row = useRef<HTMLDivElement>(null);
+  const tabs = state?.feed?.status === "ready" ? state.feed.tabs : [];
+  const hasTabs = tabs.length > 0;
+
+  // On a phone the open tab can be past the edge, for example after a reload.
+  useEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    // The popover gets its final width only after it opens.
+    const observer = new ResizeObserver(() => showOpenTab(element));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [state?.tab, hasTabs]);
+
+  if (!state || !hasTabs) return null;
   return (
     <div
+      ref={row}
       role="group"
       aria-label="Filter by area"
-      className={cn("flex border-b", className)}
+      className={cn(
+        "flex border-b max-md:overflow-x-auto max-md:[scrollbar-width:none]",
+        className
+      )}
     >
-      {state.feed.tabs.map(({ tab, unseen }) => (
+      {tabs.map(({ tab, unseen }) => (
         <button
           key={tab}
           type="button"
           aria-pressed={tab === state.tab}
           onClick={() => state.chooseTab(tab)}
           className={cn(
-            "-mb-px border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap",
+            "-mb-px border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap max-md:mb-0 max-md:min-h-11 max-md:shrink-0 max-md:px-3",
             tab === state.tab
               ? "border-primary"
               : "border-transparent text-muted-foreground hover:text-foreground"
@@ -229,6 +245,16 @@ export function FeedTabs({ className }: { className?: string }) {
       ))}
     </div>
   );
+}
+
+/** Scrolls the row of tabs only, never the page around it. */
+function showOpenTab(row: HTMLElement) {
+  const open = row.querySelector('[aria-pressed="true"]');
+  if (!open) return;
+  const edges = row.getBoundingClientRect();
+  const { left, right } = open.getBoundingClientRect();
+  if (left < edges.left) row.scrollLeft -= edges.left - left;
+  if (right > edges.right) row.scrollLeft += right - edges.right;
 }
 
 /** Covers the open tab. Shows nothing when it has nothing new. */
@@ -287,7 +313,10 @@ export function NotificationRow({
       >
         <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <span
-          className={cn("min-w-0 flex-1", item.seen && "text-muted-foreground")}
+          className={cn(
+            "min-w-0 flex-1 max-md:wrap-break-word",
+            item.seen && "text-muted-foreground"
+          )}
         >
           <Text text={item.text} />
           <span className="mt-0.5 block text-xs text-muted-foreground">
@@ -301,7 +330,7 @@ export function NotificationRow({
           )}
         </span>
         {!item.seen && (
-          <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600">
+          <span className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600 max-md:absolute max-md:top-4.5 max-md:left-1.5 max-md:mt-0">
             <span className="sr-only">New</span>
           </span>
         )}
@@ -313,9 +342,9 @@ export function NotificationRow({
           aria-label="Mark as seen"
           title="Mark as seen"
           onClick={tick}
-          className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground max-md:top-1 max-md:right-1 max-md:size-11"
         >
-          <Check className="size-4" />
+          <Check className="size-4 max-md:size-5" />
         </button>
       )}
     </div>
