@@ -69,6 +69,7 @@ export function useFakeKnock() {
   const people = new Set<string>();
   const accepted = new Map<string, { body: string; response: unknown }>();
   let waiting: (() => void)[] = [];
+  let lastMessage = 0;
 
   const knock = {
     /**
@@ -90,6 +91,10 @@ export function useFakeKnock() {
     },
     /** Knock remembers an idempotency key for only 24 hours. */
     forgetKeys: () => accepted.clear(),
+    /** Whether it holds anything about someone: a profile, or messages to them. */
+    knows: (recipient: string) =>
+      people.has(recipient) ||
+      messages.some((message) => message.recipient === recipient),
     /** Its log of messages goes back only 30 days. Feeds keep theirs. */
     forgetMessages() {
       for (const message of messages) message.inLog = false;
@@ -112,7 +117,7 @@ export function useFakeKnock() {
     ) {
       people.add(recipient);
       messages.unshift({
-        id: `message_${messages.length + 1}`,
+        id: `message_${++lastMessage}`,
         channel,
         recipient,
         workflow,
@@ -287,6 +292,17 @@ export function useFakeKnock() {
     return json(marked.map(({ id }) => ({ __typename: "Message", id })));
   }
 
+  /** Takes their feed and their emails too. Real ones can take 10 minutes. */
+  function deletePerson(recipient: string) {
+    // Knock doesn't document this case, so the fake does what's hardest on us.
+    if (!knock.knows(recipient)) return failure(404, "resource_missing");
+    people.delete(recipient);
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].recipient === recipient) messages.splice(i, 1);
+    }
+    return new Response(null, { status: 204 });
+  }
+
   const realFetch = globalThis.fetch;
 
   async function answer(input: RequestInfo | URL, init?: RequestInit) {
@@ -319,6 +335,8 @@ export function useFakeKnock() {
     if (request.method === "GET" && read && read[2] === FEED_CHANNEL_ID) {
       return feed(read[1], url.searchParams);
     }
+    const person = /^\/v1\/users\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "DELETE" && person) return deletePerson(person[1]);
     if (request.method === "GET" && url.pathname === "/v1/messages") {
       return log(url.searchParams);
     }
