@@ -110,6 +110,14 @@ You don't need these yet, but you'll be asked for them along the way. Both have 
 
 To set it up, copy `.env.example` to `.env` and fill it in, then restart the dev server. The Knock account must be in the **EU** region, with an in-app feed channel whose key is `in-app`.
 
+### Refund emails
+
+Knock sends the three refund emails through a [Resend](https://resend.com/) channel, whose key must be `resend`. Create it in Knock's dashboard under **Channels and sources**, and give each environment its Resend API key and sender address there.
+
+Only the addresses in `REFUND_EMAIL_ADDRESSES` get real emails. Any other email is logged and never leaves Cadence, and production's log leaves out what it said. Until Cadence has a domain, Resend delivers only to the address of the Resend account's owner, from `onboarding@resend.dev`. Production also needs `RESEND_API_KEY` and `APP_URL`; `.env.example` explains both.
+
+### Changing the workflows
+
 The workflows live in `knock/`. Never edit them in Knock's dashboard. After changing one:
 
 1. Log in once with `npx @knocklabs/cli@1.8.3 login`.
@@ -124,6 +132,8 @@ If Knock doesn't accept an event, the server retries it for 24 hours, then gives
 - `npm run notifications list` shows the events that failed.
 - `npm run notifications resend <id>` looks for the event in Knock and sends it only if it isn't there.
 - `npm run notifications dismiss <id>` deletes it without sending it.
+
+A failed refund email is handed back to the server, which sends it. Knock can look up an email for only 30 days, so an older one might have been sent already. The command says so and does nothing, unless you add `--force`: `npm run notifications -- resend <id> --force`.
 
 A failed event leaves the list once it is resent or dismissed, or 90 days after it was first tried.
 

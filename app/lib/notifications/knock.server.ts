@@ -8,7 +8,7 @@ const KNOCK_URL = "https://api.eu.knock.app";
 
 const SETTINGS = ["KNOCK_API_KEY", "KNOCK_FEED_CHANNEL_ID"] as const;
 
-export function missingKnockSettings() {
+export function missingKnockSettings(): string[] {
   return SETTINGS.filter((name) => !process.env[name]);
 }
 
@@ -30,18 +30,35 @@ export function connectToKnock() {
       id: string;
       workflow: string;
       recipients: string[];
+      /** For an email, which has one recipient. Null keeps Knock from it. */
+      emailAddress: string | null;
       payload: Record<string, string | number>;
     }) {
       await client.workflows.trigger(
         event.workflow,
         {
           // Never bare ids: Knock drops any it hasn't seen, without an error.
-          recipients: event.recipients.map((id) => ({ id })),
+          recipients: event.recipients.map((id) => ({
+            id,
+            ...(event.emailAddress !== null && { email: event.emailAddress }),
+          })),
           data: { ...event.payload, event_id: event.id },
         },
         // Unlike the SDK's own timeout, this covers reading the body too.
         { idempotencyKey: event.id, signal: AbortSignal.timeout(10_000) }
       );
+    },
+
+    /**
+     * Whether Knock's log of messages has this event. The log includes emails,
+     * which no feed does, but goes back only 30 days.
+     */
+    async hasLogged(eventId: string) {
+      const { items } = await client.messages.list(
+        { trigger_data: JSON.stringify({ event_id: eventId }), page_size: 1 },
+        { signal: AbortSignal.timeout(10_000) }
+      );
+      return items.length > 0;
     },
 
     /** One page of someone's feed, newest first. */

@@ -1,0 +1,5 @@
+{{ data.text }}
+
+View your refund request: {{ data.link }}
+
+— The Cadence team

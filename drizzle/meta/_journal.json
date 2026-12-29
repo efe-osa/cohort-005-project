@@ -99,6 +99,13 @@
       "when": 1798564210633,
       "tag": "0013_pink_genesis",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798565314282,
+      "tag": "0014_bent_pride",
+      "breakpoints": true
     }
   ]
 }
