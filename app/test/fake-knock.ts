@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, vi } from "vitest";
 import { z } from "zod";
 
@@ -15,13 +17,32 @@ const triggerSchema = z.object({
 });
 const batchSchema = z.object({ message_ids: z.array(z.string()) });
 
+const WORKFLOWS = path.resolve(import.meta.dirname, "../../knock/workflows");
+const workflowSchema = z.object({
+  steps: z.array(z.object({ channel_type: z.string() })),
+});
+
+/** The channels a workflow in this repo sends to, or null if there isn't one. */
+function channelsOf(workflow: string) {
+  const file = path.join(WORKFLOWS, workflow, "workflow.json");
+  if (!existsSync(file)) return null;
+  const { steps } = workflowSchema.parse(
+    JSON.parse(readFileSync(file, "utf8"))
+  );
+  return steps.map((step) => step.channel_type);
+}
+
 type Message = {
   id: string;
+  /** Such as "in_app_feed" or "email". */
+  channel: string;
   recipient: string;
   workflow: string;
   data: Record<string, unknown>;
   insertedAt: string;
   seenAt: string | null;
+  /** Whether it is still in the log of messages. */
+  inLog: boolean;
 };
 
 type Trigger = {
@@ -63,6 +84,10 @@ export function useFakeKnock() {
     },
     /** Knock remembers an idempotency key for only 24 hours. */
     forgetKeys: () => accepted.clear(),
+    /** Its log of messages goes back only 30 days. Feeds keep theirs. */
+    forgetMessages() {
+      for (const message of messages) message.inLog = false;
+    },
     /** Every trigger received while it was up, repeats included. */
     triggers: [] as Trigger[],
     /** The body of every request received, as it was sent. */
@@ -72,20 +97,23 @@ export function useFakeKnock() {
      * default, because tests read much faster than people do.
      */
     limitsReads: false,
-    /** Puts something straight into a feed, as if it had been sent earlier. */
+    /** Puts something straight into a feed, or another channel, as if it had been sent earlier. */
     deliver(
       recipient: string,
       workflow: string,
-      data: Record<string, unknown>
+      data: Record<string, unknown>,
+      channel = "in_app_feed"
     ) {
       people.add(recipient);
       messages.unshift({
         id: `message_${messages.length + 1}`,
+        channel,
         recipient,
         workflow,
         data,
         insertedAt: new Date().toISOString(),
         seenAt: null,
+        inLog: true,
       });
     },
   };
@@ -120,6 +148,9 @@ export function useFakeKnock() {
         : failure(400, "idempotency_key_reused");
     }
 
+    const channels = channelsOf(workflow);
+    if (!channels) return failure(404, "resource_missing");
+
     const ids: string[] = [];
     for (const recipient of recipients) {
       if (typeof recipient === "string") {
@@ -132,7 +163,11 @@ export function useFakeKnock() {
       }
     }
 
-    for (const id of ids) knock.deliver(id, workflow, data);
+    for (const id of ids) {
+      for (const channel of channels) {
+        knock.deliver(id, workflow, data, channel);
+      }
+    }
     const response = { workflow_run_id: crypto.randomUUID() };
     if (key !== null) accepted.set(key, { body, response });
     return json(response);
@@ -146,6 +181,7 @@ export function useFakeKnock() {
     const matching = messages.filter(
       (message) =>
         message.recipient === recipient &&
+        message.channel === "in_app_feed" &&
         (search.get("status") !== "unseen" || message.seenAt === null) &&
         Object.entries(wanted).every(([k, v]) => message.data[k] === v)
     );
@@ -178,6 +214,29 @@ export function useFakeKnock() {
         before: null,
         page_size: size,
       },
+    });
+  }
+
+  function log(search: URLSearchParams) {
+    const wanted = z
+      .record(z.unknown())
+      .parse(JSON.parse(search.get("trigger_data") ?? "{}"));
+    const matching = messages.filter(
+      (message) =>
+        message.inLog &&
+        Object.entries(wanted).every(([k, v]) => message.data[k] === v)
+    );
+    return json({
+      items: matching.map((message) => ({
+        __typename: "Message",
+        id: message.id,
+        recipient: message.recipient,
+        data: message.data,
+        inserted_at: message.insertedAt,
+        source: { __typename: "Workflow", key: message.workflow },
+        status: "sent",
+      })),
+      page_info: { after: null, before: null, page_size: 50 },
     });
   }
 
@@ -221,6 +280,9 @@ export function useFakeKnock() {
     const read = /^\/v1\/users\/([^/]+)\/feeds\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && read && read[2] === FEED_CHANNEL_ID) {
       return feed(read[1], url.searchParams);
+    }
+    if (request.method === "GET" && url.pathname === "/v1/messages") {
+      return log(url.searchParams);
     }
     if (
       request.method === "POST" &&
