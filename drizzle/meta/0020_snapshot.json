@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "572f6abc-1e42-4335-bdc8-0081260eb3aa",
+  "id": "0f54c215-9bac-4b10-adaf-d9eb44737f97",
   "prevId": "38ca5794-576a-440b-b54a-c9dc9519c9b3",
   "tables": {
     "categories": {
@@ -656,6 +656,44 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "knock_deletions": {
+      "name": "knock_deletions",
+      "columns": {
+        "knock_id": {
+          "name": "knock_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "final_from": {
+          "name": "final_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "first_tried_at": {
+          "name": "first_tried_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "next_try_at": {
+          "name": "next_try_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "lesson_progress": {
       "name": "lesson_progress",
       "columns": {
@@ -1170,21 +1208,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "not_now_count": {
-          "name": "not_now_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "last_not_now_at": {
-          "name": "last_not_now_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "last_visit_at": {

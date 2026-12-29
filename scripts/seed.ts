@@ -73,6 +73,7 @@ async function seed() {
     DROP TABLE IF EXISTS push_subscriptions;
     DROP TABLE IF EXISTS push_browsers;
     DROP TABLE IF EXISTS outbox_events;
+    DROP TABLE IF EXISTS knock_deletions;
     DROP TABLE IF EXISTS comments;
     DROP TABLE IF EXISTS course_ratings;
     DROP TABLE IF EXISTS video_watch_events;

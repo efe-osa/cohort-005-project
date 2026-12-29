@@ -22,6 +22,7 @@
     "knock:promote": "npx --yes @knocklabs/cli@1.8.3 commit promote --to=production --region=eu",
     "knock:check": "tsx --env-file-if-exists=.env scripts/check-knock.ts",
     "notifications": "tsx --env-file-if-exists=.env scripts/notifications.ts",
+    "notifications:clean-up": "tsx --env-file-if-exists=.env scripts/clean-up-notifications.ts",
     "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l",
     "push:keys": "tsx scripts/make-push-keys.ts"
   },

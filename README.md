@@ -101,6 +101,7 @@ You don't need these yet, but you'll be asked for them along the way. Both have 
 | `npm run knock:promote`      | Promote them from Development to Production  |
 | `npm run knock:check`        | Check that Knock still behaves as we expect  |
 | `npm run notifications`      | List, resend or dismiss failed events        |
+| `npm run notifications:clean-up <email>` | Delete someone's Notification data |
 | `npm run reset <slug>`       | Reset your repo to a lesson checkpoint       |
 | `npm run cherry-pick <slug>` | Cherry-pick a lesson's solution              |
 | `npm run pull`               | Merge the course repo's latest `main` in     |
@@ -162,7 +163,7 @@ The workflows live in `knock/`. Never edit them in Knock's dashboard. After chan
 
 1. Log in once with `npx @knocklabs/cli@1.8.3 login`.
 2. `npm run knock:push` sends them to Development.
-3. Try them there, and run `npm run knock:check`. Run that check before updating Knock's SDK too. It sends a few made-up Notifications to whichever environment the key in `.env` belongs to, so use the Development key.
+3. Try them there, and run `npm run knock:check`. Run that check before updating Knock's SDK too. It sends a few made-up Notifications to whichever environment the key in `.env` belongs to, so use the Development key. It ends by deleting the person it made up, which can take Knock 10 minutes.
 4. `npm run knock:promote` promotes them to Production. Do this **before** deploying the code that needs them. It promotes everything committed in Development.
 
 ### Failed events
@@ -176,6 +177,18 @@ If Knock doesn't accept an event, the server retries it for 24 hours, then gives
 A failed refund email is handed back to the server, which sends it. Knock can look up an email for only 30 days, so an older one might have been sent already. The command says so and does nothing, unless you add `--force`: `npm run notifications -- resend <id> --force`.
 
 A failed event leaves the list once it is resent or dismissed, or 90 days after it was first tried.
+
+### When an account goes
+
+Just before deleting someone's account, run this on the server, in the folder that holds `data.db`. The server can stay up.
+
+```bash
+npm run notifications:clean-up <email>
+```
+
+It can't be undone. In Cadence it deletes at once their push subscriptions, browser records, push choices and the events meant only for them. The server then deletes their feed and address at Knock, retrying until that works, and does it again 24 hours later, because a late event could bring them back. Notifications to other people about what they did stay, and say "Someone" once the account is gone.
+
+Running it again is safe, and starts the 24 hours again. If the account stays, new Notifications are saved for it as before. An account deletion feature should call `deleteNotificationData` in its own transaction, before it deletes the user.
 
 ## Course Structure
 

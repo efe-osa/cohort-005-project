@@ -503,6 +503,18 @@ export const outboxEvents = sqliteTable(
   (table) => [index("outbox_events_due_idx").on(table.status, table.nextTryAt)]
 );
 
+// People whose data Knock must still delete. Not linked to `users`, because the
+// account can be gone by then. See `clean-up.server.ts`.
+export const knockDeletions = sqliteTable("knock_deletions", {
+  knockId: text("knock_id").primaryKey(),
+  // A deletion from this time on is the last one. An event sent before then can
+  // bring the person back at Knock.
+  finalFrom: text("final_from").notNull(),
+  // Null until the job first tries this deletion. There are usually two.
+  firstTriedAt: text("first_tried_at"),
+  nextTryAt: text("next_try_at").notNull(),
+});
+
 // What the developer has already been told is broken, so that they're told once.
 // See `outages.server.ts`.
 export const outages = sqliteTable(
