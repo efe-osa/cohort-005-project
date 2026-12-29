@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import {
   isRouteErrorResponse,
   Links,
@@ -11,6 +12,9 @@ import {
 
 import type { Route } from "./+types/root";
 import { PushProvider } from "~/components/push-state";
+import { db } from "~/db";
+import { users } from "~/db/schema";
+import { readPushChoices } from "~/lib/notifications/push-types.server";
 import { getCurrentUserId } from "~/lib/session";
 import "./app.css";
 
@@ -39,13 +43,22 @@ export const links: Route.LinksFunction = () => [
   },
 ];
 
-/** Who is signed in, for the pages outside the app's own layout too. */
+/** What push needs on every page, those outside the app's own layout too. */
 export async function loader({ request }: Route.LoaderArgs) {
-  return { userId: await getCurrentUserId(request) };
+  const userId = await getCurrentUserId(request);
+  const user =
+    userId === null
+      ? undefined
+      : db.select().from(users).where(eq(users.id, userId)).get();
+  return {
+    userId,
+    // From here, so that the switches work in a browser that can't have push.
+    pushChoices: user ? readPushChoices(user) : [],
+  };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  // Missing on the page for an address that doesn't exist.
+  // Missing if the root loader itself failed.
   const root = useRouteLoaderData<typeof loader>("root");
   return (
     <html lang="en" suppressHydrationWarning>
@@ -59,7 +72,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body>
         {/* Here, so that error pages have it too. */}
         {root ? (
-          <PushProvider userId={root.userId}>{children}</PushProvider>
+          <PushProvider userId={root.userId} choices={root.pushChoices}>
+            {children}
+          </PushProvider>
         ) : (
           children
         )}
@@ -101,10 +116,14 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   if (isRouteErrorResponse(error)) {
     if (error.status === 404) {
       title = "Page not found";
-      message = "The page you're looking for doesn't exist or may have been moved.";
+      message =
+        "The page you're looking for doesn't exist or may have been moved.";
     } else {
       title = `Error ${error.status}`;
-      message = typeof error.data === "string" ? error.data : (error.statusText || message);
+      message =
+        typeof error.data === "string"
+          ? error.data
+          : error.statusText || message;
     }
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     message = error.message;

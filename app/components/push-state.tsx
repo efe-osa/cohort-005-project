@@ -1,14 +1,17 @@
 import {
   createContext,
+  startTransition,
   useContext,
   useEffect,
   useState,
   type ReactNode,
 } from "react";
-import { useLocation } from "react-router";
+import { useLocation, useRevalidator } from "react-router";
+import type { PushType } from "~/db/schema";
 import {
   pagePerson,
   REFUSED_ADDRESS,
+  type PushChoice,
   type PushSetup,
 } from "~/lib/notifications/push";
 import {
@@ -44,6 +47,12 @@ type PushState = {
   turnOn: () => Promise<boolean>;
   /** Both give back false if it didn't work. */
   turnOff: () => Promise<boolean>;
+  /** The types this person could receive. They apply in every browser. */
+  choices: PushChoice[];
+  /** The types whose switch is being saved. */
+  saving: PushType[];
+  /** Gives back false if it didn't work. */
+  choose: (type: PushType, on: boolean) => Promise<boolean>;
 };
 
 const PushContext = createContext<PushState | null>(null);
@@ -56,9 +65,11 @@ export function usePush() {
 /** `userId` is who is signed in, or null for nobody. */
 export function PushProvider({
   userId,
+  choices: saved,
   children,
 }: {
   userId: number | null;
+  choices: PushChoice[];
   children: ReactNode;
 }) {
   const person = pagePerson(userId);
@@ -68,6 +79,11 @@ export function PushProvider({
   // An answer about the last person says nothing about this one.
   const status = known?.person === person ? known.status : "checking";
   const setStatus = (next: PushStatus) => setKnown({ person, status: next });
+  // Shown until the choices are read again, so that a switch moves at once.
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<PushType, boolean>>(
+    new Map()
+  );
+  const { revalidate } = useRevalidator();
 
   async function change(task: () => Promise<PushStatus>) {
     setBusy(true);
@@ -117,13 +133,50 @@ export function PushProvider({
     });
   }
 
+  async function choose(type: PushType, on: boolean) {
+    setUnsaved((before) => new Map(before).set(type, on));
+    try {
+      await postTo("/api/push-types", { type, on: String(on) });
+      await revalidate();
+      return true;
+    } catch (error) {
+      console.error("Couldn't save a type of push", error);
+      return false;
+    } finally {
+      // A transition, like the new choices, so that this can't show first.
+      startTransition(() =>
+        setUnsaved((before) => {
+          const after = new Map(before);
+          after.delete(type);
+          return after;
+        })
+      );
+    }
+  }
+
+  const choices = saved.map((choice) => ({
+    ...choice,
+    on: unsaved.get(choice.type) ?? choice.on,
+  }));
+
   // On every page, so that one left open for weeks still counts as visited.
   useEffect(() => {
     void refresh();
   }, [person, pathname]);
 
   return (
-    <PushContext.Provider value={{ status, busy, refresh, turnOn, turnOff }}>
+    <PushContext.Provider
+      value={{
+        status,
+        busy,
+        refresh,
+        turnOn,
+        turnOff,
+        choices,
+        saving: [...unsaved.keys()],
+        choose,
+      }}
+    >
       {children}
     </PushContext.Provider>
   );
@@ -193,12 +246,20 @@ async function fetchSetup(): Promise<PushSetup> {
 
 /** Throws for any failure but a refused address. */
 async function post(form: Record<string, string>) {
-  const response = await fetch("/api/push", {
+  return postTo("/api/push", form, [REFUSED_ADDRESS]);
+}
+
+async function postTo(
+  path: string,
+  form: Record<string, string>,
+  expected: number[] = []
+) {
+  const response = await fetch(path, {
     method: "POST",
     body: new URLSearchParams(form),
   });
-  if (!response.ok && response.status !== REFUSED_ADDRESS) {
-    throw new Error(`/api/push answered ${response.status}`);
+  if (!response.ok && !expected.includes(response.status)) {
+    throw new Error(`${path} answered ${response.status}`);
   }
   return response;
 }

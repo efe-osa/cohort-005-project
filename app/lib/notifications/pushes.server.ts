@@ -24,12 +24,13 @@ const LONGEST_BODY = 300;
 type OutboxEvent = typeof outboxEvents.$inferSelect;
 
 /**
- * Saves a push for every browser where a recipient has push on. Call it in the
- * transaction that marks the event as accepted.
+ * Saves a push for every browser where a recipient has push on, if they had the
+ * type on when the event was saved. Call it in the transaction that marks the
+ * event as accepted.
  */
 export function savePushes(tx: Transaction, event: OutboxEvent) {
   const keys = pushKeys();
-  if (!keys || isEmail(event.type) || !definitions[event.type].push) return;
+  if (!keys || !event.pushRecipients) return;
 
   const subscriptions = tx
     .select({ id: pushSubscriptions.id })
@@ -37,7 +38,9 @@ export function savePushes(tx: Transaction, event: OutboxEvent) {
     .innerJoin(users, eq(pushSubscriptions.userId, users.id))
     .where(
       and(
+        // Anyone dropped since it was saved is only gone from `recipients`.
         inArray(users.knockId, event.recipients),
+        inArray(users.knockId, event.pushRecipients),
         eq(pushSubscriptions.vapidPublicKey, keys.publicKey)
       )
     )
@@ -95,7 +98,7 @@ async function tryPush(
 ) {
   const keys = pushKeys();
   if (!keys || isEmail(event.type)) return null;
-  const { push, describe } = definitions[event.type];
+  const { push } = definitions[event.type];
   if (!push) return null;
 
   const staleAt = Date.parse(event.occurredAt) + push.keepForDays * DAY_MS;
@@ -108,7 +111,7 @@ async function tryPush(
       {
         event: event.id,
         title: "Cadence",
-        body: shorten(toPlainText(describe(event.payload).text), LONGEST_BODY),
+        body: shorten(toPlainText(push.text(event.payload)), LONGEST_BODY),
       },
       { keys, secondsLeft }
     );

@@ -61,6 +61,15 @@ export enum NotificationType {
   RefundRequestDeclined = "refund-request-declined",
 }
 
+/** One per switch in Settings. A switch can cover several Notifications. */
+export enum PushType {
+  Replies = "replies",
+  RefundDecisions = "refund-decisions",
+  NewDiscussions = "new-discussions",
+  CourseStatusChanges = "course-status-changes",
+  NewRefundRequests = "new-refund-requests",
+}
+
 /** One per refund email. They all use the same workflow at Knock. */
 export enum EmailType {
   RefundRequested = "refund-requested-email",
@@ -463,6 +472,10 @@ export const outboxEvents = sqliteTable(
     recipients: text("recipients", { mode: "json" })
       .notNull()
       .$type<string[]>(),
+    // The Knock ids of the recipients who had this type of push on when it
+    // happened, whether or not they have a browser to push to. Null if it's
+    // never pushed.
+    pushRecipients: text("push_recipients", { mode: "json" }).$type<string[]>(),
     // Where an email goes. Null for a Notification.
     emailAddress: text("email_address"),
     status: text("status")
@@ -568,6 +581,20 @@ export const pushSubscriptions = sqliteTable(
       .$defaultFn(() => new Date().toISOString()),
   },
   (table) => [index("push_subscriptions_user_idx").on(table.userId)]
+);
+
+// The types of push someone has turned off, in every browser. All start on, so
+// only these are kept. They stay if the person's role changes, in case it
+// changes back.
+export const pushTypesOff = sqliteTable(
+  "push_types_off",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    type: text("type").notNull().$type<PushType>(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.type] })]
 );
 
 // A push still to be sent to one browser. Saved in the same transaction that
