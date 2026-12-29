@@ -148,7 +148,7 @@ function PushLine({ onOpen }: { onOpen: () => void }) {
     <Link
       to={NOTIFICATION_SETTINGS_LINK}
       onClick={onOpen}
-      className="shrink-0 border-t px-4 py-2 text-xs text-muted-foreground last:rounded-b-lg hover:bg-accent hover:text-foreground"
+      className="flex shrink-0 items-center border-t px-4 py-2 text-xs text-muted-foreground last:rounded-b-lg max-md:min-h-11 hover:bg-accent hover:text-foreground"
     >
       {line}
     </Link>
