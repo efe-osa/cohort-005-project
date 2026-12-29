@@ -10,6 +10,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
+import { NotificationSettings } from "~/components/notification-settings";
 import { useLinkedElement } from "~/components/use-linked-element";
 import {
   UserRole,
@@ -223,6 +224,8 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </fetcher.Form>
         </CardContent>
       </Card>
+
+      <NotificationSettings className="mt-8 max-w-md" />
 
       {(open.length > 0 || decided.length > 0) && (
         <Card className="mt-8 max-w-md">

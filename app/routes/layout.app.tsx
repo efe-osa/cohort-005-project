@@ -2,6 +2,7 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { IconStrip } from "~/components/icon-strip";
 import { NotificationFeedProvider } from "~/components/notification-state";
+import { PushProvider } from "~/components/push-state";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
@@ -262,7 +263,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   if (!currentUser) return page;
   return (
     <NotificationFeedProvider key={currentUser.id} initial={feed}>
-      {page}
+      <PushProvider>{page}</PushProvider>
     </NotificationFeedProvider>
   );
 }

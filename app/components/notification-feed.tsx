@@ -16,6 +16,7 @@ import {
 import { Popover } from "radix-ui";
 import { toast } from "sonner";
 import { useNotificationFeed } from "~/components/notification-state";
+import { usePush, type PushStatus } from "~/components/push-state";
 import { NotificationType } from "~/db/schema";
 import {
   fullPageLink,
@@ -23,6 +24,7 @@ import {
   type NotificationText,
   type Waiting,
 } from "~/lib/notifications/feed";
+import { NOTIFICATION_SETTINGS_LINK } from "~/lib/notifications/push";
 import { cn, formatRelativeTime } from "~/lib/utils";
 
 const icons: Record<NotificationType, LucideIcon> = {
@@ -46,6 +48,7 @@ const countLabel = (count: number) => (count > 99 ? "99+" : count);
 /** Shows nothing when nobody is signed in. */
 export function NotificationBell({ className }: { className?: string }) {
   const state = useNotificationFeed();
+  const push = usePush();
   const [open, setOpen] = useState(false);
   if (!state) return null;
 
@@ -57,7 +60,9 @@ export function NotificationBell({ className }: { className?: string }) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) void refresh();
+        if (!next) return;
+        void refresh();
+        void push?.refresh();
       }}
     >
       <Popover.Trigger
@@ -108,6 +113,7 @@ export function NotificationBell({ className }: { className?: string }) {
               )}
             </FeedContents>
           </div>
+          <PushLine onOpen={() => setOpen(false)} />
           {items && items.length > 0 && (
             <Link
               to={fullPageLink(tab)}
@@ -120,6 +126,32 @@ export function NotificationBell({ className }: { className?: string }) {
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+const pushLines: Record<PushStatus, string | null> = {
+  checking: null,
+  failed: null,
+  on: "Push is on in this browser",
+  off: "Push is off in this browser",
+  blocked: "Push is blocked in this browser",
+  unsupported: "Push isn't available in this browser",
+  "ios-unsupported": "Push isn't available on iPhone or iPad yet",
+  "not-set-up": "Push isn't set up here",
+};
+
+/** Whether push is on in this browser. Links to the switch in Settings. */
+function PushLine({ onOpen }: { onOpen: () => void }) {
+  const line = pushLines[usePush()?.status ?? "checking"];
+  if (!line) return null;
+  return (
+    <Link
+      to={NOTIFICATION_SETTINGS_LINK}
+      onClick={onOpen}
+      className="shrink-0 border-t px-4 py-2 text-xs text-muted-foreground last:rounded-b-lg hover:bg-accent hover:text-foreground"
+    >
+      {line}
+    </Link>
   );
 }
 
