@@ -127,6 +127,20 @@
       "when": 1798566486606,
       "tag": "0017_lovely_blue_marvel",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798566835167,
+      "tag": "0018_tricky_shooting_star",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798567230150,
+      "tag": "0019_natural_supernaut",
+      "breakpoints": true
     }
   ]
 }

@@ -3,26 +3,29 @@ import {
   startTransition,
   useContext,
   useEffect,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { useRevalidator } from "react-router";
+import { useLocation, useRevalidator } from "react-router";
 import type { PushType } from "~/db/schema";
 import {
+  pagePerson,
   REFUSED_ADDRESS,
   type PushChoice,
   type PushSetup,
 } from "~/lib/notifications/push";
 import {
   currentEndpoint,
+  inTurn,
   subscribe,
   unsubscribe,
   whyNoPush,
 } from "~/lib/notifications/push-browser";
 
 // Whether push is on in this browser, for whoever is signed in. One copy for
-// the whole app, because every bell and the card in Settings show it.
+// the whole app, because every bell and the card in Settings show it. It also
+// runs on pages without either, such as login, to clear up after someone whose
+// session ended there without signing out.
 
 export type PushStatus =
   /** The server doesn't know, so the first HTML always says this. */
@@ -54,39 +57,38 @@ type PushState = {
 
 const PushContext = createContext<PushState | null>(null);
 
-/** Null when nobody is signed in. */
+/** Null only outside the provider. */
 export function usePush() {
   return useContext(PushContext);
 }
 
-/** Must start afresh for each person: put it inside something keyed by them. */
+/** `userId` is who is signed in, or null for nobody. */
 export function PushProvider({
+  userId,
   choices: saved,
   children,
 }: {
+  userId: number | null;
   choices: PushChoice[];
   children: ReactNode;
 }) {
-  const [status, setStatus] = useState<PushStatus>("checking");
+  const person = pagePerson(userId);
+  const [known, setKnown] = useState<{ person: string; status: PushStatus }>();
   const [busy, setBusy] = useState(false);
+  const { pathname } = useLocation();
+  // An answer about the last person says nothing about this one.
+  const status = known?.person === person ? known.status : "checking";
+  const setStatus = (next: PushStatus) => setKnown({ person, status: next });
   // Shown until the choices are read again, so that a switch moves at once.
   const [unsaved, setUnsaved] = useState<ReadonlyMap<PushType, boolean>>(
     new Map()
   );
   const { revalidate } = useRevalidator();
-  // One at a time, or a check could see push half turned on.
-  const last = useRef<Promise<unknown>>(Promise.resolve());
-
-  function inTurn(task: () => Promise<PushStatus>) {
-    const run = last.current.then(task).then(setStatus);
-    last.current = run.catch(() => {});
-    return run;
-  }
 
   async function change(task: () => Promise<PushStatus>) {
     setBusy(true);
     try {
-      await inTurn(task);
+      setStatus(await inTurn(task));
       return true;
     } catch (error) {
       console.error("Couldn't change push", error);
@@ -98,8 +100,16 @@ export function PushProvider({
     }
   }
 
-  function refresh() {
-    return inTurn(() => findStatus().catch(() => "failed" as const));
+  async function refresh() {
+    // There can be no locks where there is no push.
+    const reason = whyNoPush();
+    setStatus(
+      reason ??
+        (await inTurn(() => checkIn(person)).catch((error: unknown) => {
+          console.error("Couldn't check push", error);
+          return "failed" as const;
+        }))
+    );
   }
 
   async function turnOn() {
@@ -111,13 +121,13 @@ export function PushProvider({
     }
     // Closed without an answer.
     if (permission === "default") return true;
-    return change(subscribeHere);
+    return change(() => subscribeHere(person));
   }
 
   function turnOff() {
     return change(async () => {
       // The server first: that alone is enough to stop the pushes.
-      await post({ intent: "turn-off" });
+      await post({ intent: "turn-off", person });
       await unsubscribe().catch(() => {});
       return "off";
     });
@@ -149,9 +159,10 @@ export function PushProvider({
     on: unsaved.get(choice.type) ?? choice.on,
   }));
 
+  // On every page, so that one left open for weeks still counts as visited.
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [person, pathname]);
 
   return (
     <PushContext.Provider
@@ -171,29 +182,53 @@ export function PushProvider({
   );
 }
 
-async function findStatus(): Promise<PushStatus> {
-  const reason = whyNoPush();
-  if (reason) return reason;
-  const setup = await fetchSetup();
-  if (setup.status === "not-set-up") return "not-set-up";
-  if (Notification.permission === "denied") return "blocked";
+/**
+ * Tells the server that this person is here, and makes the browser agree with
+ * it: nobody gets the last person's push, and someone who had it on gets it back.
+ */
+async function checkIn(person: string): Promise<PushStatus> {
+  const response = await post({ intent: "visit", person });
+  const setup: PushSetup = await response.json();
 
   // On only if both sides agree. The browser can hold a subscription left by
   // someone else, and the server one the browser has dropped.
-  const isOn =
+  if (
+    setup.status === "ready" &&
     setup.endpoint !== null &&
     Notification.permission === "granted" &&
-    (await currentEndpoint()) === setup.endpoint;
-  return isOn ? "on" : "off";
+    (await currentEndpoint()) === setup.endpoint
+  ) {
+    return "on";
+  }
+  // Even without a subscription, someone's pushes can still be on screen.
+  await unsubscribe().catch((error: unknown) => {
+    // The next page tries again.
+    console.error("Couldn't unsubscribe from push", error);
+  });
+
+  if (setup.status === "not-set-up") return "not-set-up";
+  if (Notification.permission === "denied") return "blocked";
+  if (!setup.wanted || Notification.permission !== "granted") return "off";
+  try {
+    return await subscribeHere(person);
+  } catch (error) {
+    console.error("Couldn't turn push back on", error);
+    return "off";
+  }
 }
 
-async function subscribeHere(): Promise<PushStatus> {
+async function subscribeHere(person: string): Promise<PushStatus> {
   const setup = await fetchSetup();
   if (setup.status === "not-set-up") return "not-set-up";
 
   const subscription = await subscribe(setup.publicKey);
   try {
-    const status = await post({ intent: "turn-on", ...subscription });
+    // Refused if someone else has signed in meanwhile, so it can't become theirs.
+    const { status } = await post({
+      intent: "turn-on",
+      person,
+      ...subscription,
+    });
     if (status !== REFUSED_ADDRESS) return "on";
   } catch (error) {
     await unsubscribe();
@@ -209,7 +244,7 @@ async function fetchSetup(): Promise<PushSetup> {
   return response.json();
 }
 
-/** Gives back the status, and throws for any failure but a refused address. */
+/** Throws for any failure but a refused address. */
 async function post(form: Record<string, string>) {
   return postTo("/api/push", form, [REFUSED_ADDRESS]);
 }
@@ -226,5 +261,5 @@ async function postTo(
   if (!response.ok && !expected.includes(response.status)) {
     throw new Error(`${path} answered ${response.status}`);
   }
-  return response.status;
+  return response;
 }

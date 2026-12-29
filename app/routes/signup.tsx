@@ -3,6 +3,7 @@ import { redirect, data } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/signup";
 import { UserRole, users } from "~/db/schema";
+import { stopPushOfOthers } from "~/lib/notifications/subscriptions.server";
 import { setCurrentUserId, getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 import { Button } from "~/components/ui/button";
@@ -67,6 +68,7 @@ export async function action({ request, url }: Route.ActionArgs) {
     .where(eq(users.email, email))
     .get();
   if (existingUser) {
+    await stopPushOfOthers(request, existingUser.id);
     const cookie = await setCurrentUserId(request, existingUser.id);
     throw redirect(destination, {
       headers: { "Set-Cookie": cookie },
@@ -79,6 +81,7 @@ export async function action({ request, url }: Route.ActionArgs) {
     .values({ name, email, role: UserRole.Student, avatarUrl: null })
     .returning()
     .get();
+  await stopPushOfOthers(request, newUser.id);
   const cookie = await setCurrentUserId(request, newUser.id);
   throw redirect(destination, {
     headers: { "Set-Cookie": cookie },

@@ -183,7 +183,7 @@ describe("a push that a service doesn't take", () => {
       const before = push.requests.length;
       await runAt(at);
       if (push.requests.length > before) tries.push(at - start);
-      at += at < start + 30 * MINUTE ? 30 * SECOND : 5 * MINUTE;
+      at += at < start + 30 * MINUTE ? 30 * SECOND : 15 * MINUTE;
     }
 
     expect(tries.slice(0, 8).map((at) => at / MINUTE)).toEqual([

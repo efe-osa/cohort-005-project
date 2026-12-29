@@ -4,6 +4,7 @@ import { createTestDb, seedBaseData } from "~/test/setup";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
+import * as rootRoute from "~/root";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
 import * as manageCoursesRoute from "./admin.courses";
@@ -14,7 +15,6 @@ import * as pushTypesRoute from "./api.push-types";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 import * as purchaseRoute from "./courses.$slug.purchase";
 import * as refundRoute from "./courses.$slug.refund";
-import * as layoutRoute from "./layout.app";
 
 // What each type of push says, and who has which types on. How a push travels
 // is covered in push.test.ts.
@@ -108,7 +108,7 @@ function turnOff(userId: number, type: schema.PushType) {
 
 /** The switches someone sees, as `[type, on]`. */
 async function switches(userId: number) {
-  const { pushChoices } = await layoutRoute.loader(
+  const { pushChoices } = await rootRoute.loader(
     await routeArgs({
       pattern: "/settings",
       params: {},
@@ -184,7 +184,10 @@ async function askForRefund(userId: number) {
         pattern: "/courses/:slug/refund",
         params: { slug },
         userId,
-        form: { reason: "Not what I expected.", purchaseId: String(purchase.id) },
+        form: {
+          reason: "Not what I expected.",
+          purchaseId: String(purchase.id),
+        },
       })
     )
   );
@@ -249,20 +252,23 @@ describe("what is pushed", () => {
       body: "There's a decision on your refund request for Test Course",
       days: 7,
     },
-  ])("$name, and how long it waits", async ({ to, before, act, body, days }) => {
-    await buy(learnerId);
-    await before?.();
-    await runJob({ now: new Date() });
-    const browser = await newBrowserOf(to());
-    vi.useFakeTimers({ toFake: ["Date"] });
+  ])(
+    "$name, and how long it waits",
+    async ({ to, before, act, body, days }) => {
+      await buy(learnerId);
+      await before?.();
+      await runJob({ now: new Date() });
+      const browser = await newBrowserOf(to());
+      vi.useFakeTimers({ toFake: ["Date"] });
 
-    await act();
-    await runJob({ now: new Date(Date.now() + HOUR_MS) });
+      await act();
+      await runJob({ now: new Date(Date.now() + HOUR_MS) });
 
-    expect(browser.received).toEqual([
-      expect.objectContaining({ body, ttl: (days * 24 - 1) * 3_600 }),
-    ]);
-  });
+      expect(browser.received).toEqual([
+        expect.objectContaining({ body, ttl: (days * 24 - 1) * 3_600 }),
+      ]);
+    }
+  );
 
   it("leaves out Role changed", async () => {
     const browser = await newBrowserOf(learnerId);

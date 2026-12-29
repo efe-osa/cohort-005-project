@@ -6,10 +6,14 @@ import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
 import { startNotifications } from "~/lib/notifications/start.server";
+import * as logoutRoute from "./api.logout";
 import * as feedRoute from "./api.notifications";
 import * as pushRoute from "./api.push";
+import * as switchUserRoute from "./api.switch-user";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
+import * as loginRoute from "./login";
 import * as openRoute from "./push.$eventId";
+import * as signupRoute from "./signup";
 
 const current = vi.hoisted(() => ({ db: undefined as unknown }));
 vi.mock("~/db", () => ({
@@ -20,6 +24,7 @@ vi.mock("~/db", () => ({
 
 type FakePush = ReturnType<typeof useFakePush>;
 type Browser = ReturnType<FakePush["newBrowser"]>;
+type User = typeof schema.users.$inferSelect;
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
@@ -138,13 +143,77 @@ async function newestEvent(userId: number) {
   return (await feed(userId)).items[0].id;
 }
 
-async function open(userId: number | null, eventId: string) {
+async function open(userId: number | null, eventId: string, browser?: Browser) {
   return responseOf(
     openRoute.loader(
-      await routeArgs({ pattern: "/push/:eventId", params: { eventId }, userId })
+      await routeArgs({
+        pattern: "/push/:eventId",
+        params: { eventId },
+        userId,
+        cookie: browser?.cookie,
+      })
     )
   );
 }
+
+/** What every page does once it has loaded. */
+async function visit(browser: Browser, userId: number | null) {
+  return postPush(browser, userId, { intent: "visit" });
+}
+
+async function signOut(browser: Browser, userId = learnerId) {
+  await logoutRoute.action(
+    await routeArgs({
+      pattern: "/api/logout",
+      params: {},
+      userId,
+      form: {},
+      cookie: browser.cookie,
+    })
+  );
+}
+
+/** Each way to become someone, in a browser where `userId` may be signed in. */
+const waysIn = {
+  "logging in": async (browser: Browser, userId: number | null, to: User) =>
+    loginRoute.action(
+      await routeArgs({
+        pattern: "/login",
+        params: {},
+        userId,
+        form: { email: to.email },
+        cookie: browser.cookie,
+      })
+    ),
+  "signing up with an email that has an account": async (
+    browser: Browser,
+    userId: number | null,
+    to: User
+  ) =>
+    signupRoute.action(
+      await routeArgs({
+        pattern: "/signup",
+        params: {},
+        userId,
+        form: { name: to.name, email: to.email },
+        cookie: browser.cookie,
+      })
+    ),
+  "switching in the DevUI panel": async (
+    browser: Browser,
+    userId: number | null,
+    to: User
+  ) =>
+    switchUserRoute.action(
+      await routeArgs({
+        pattern: "/api/switch-user",
+        params: {},
+        userId,
+        form: { userId: String(to.id) },
+        cookie: browser.cookie,
+      })
+    ),
+};
 
 /** Keeps expected log lines out of the test output. */
 function quiet(method: "error" | "warn") {
@@ -321,7 +390,12 @@ describe("turning push on and off", () => {
   });
 
   it("works with Google, Mozilla, Apple and Microsoft", async () => {
-    for (const service of ["google", "mozilla", "apple", "microsoft"] as const) {
+    for (const service of [
+      "google",
+      "mozilla",
+      "apple",
+      "microsoft",
+    ] as const) {
       const browser = push.newBrowser(service);
       expect(await turnOn(browser)).toMatchObject({ status: 200 });
     }
@@ -393,6 +467,215 @@ describe("clicking a push", () => {
     expect((await feed(learnerId)).unseen).toBe(1);
     // The same as for one that never existed.
     expect(await open(base.instructor.id, "0".repeat(32))).toEqual(someoneElse);
+  });
+});
+
+describe("a shared browser", () => {
+  /** Posts a Reply for the Learner, and counts what each browser then gets. */
+  async function pushedTo(...browsers: Browser[]) {
+    const before = browsers.map(({ received }) => received.length);
+    await reply();
+    await runJob({ now: new Date() });
+    return browsers.map(({ received }, i) => received.length - before[i]);
+  }
+
+  it("gets no more push after signing out, unlike the person's others", async () => {
+    const shared = push.newBrowser();
+    const phone = push.newBrowser();
+    await turnOn(shared);
+    await turnOn(phone);
+
+    await signOut(shared);
+
+    expect(await pushedTo(shared, phone)).toEqual([0, 1]);
+  });
+
+  describe.each(Object.entries(waysIn))("%s", (_, become) => {
+    it("over someone stops their push there", async () => {
+      const shared = push.newBrowser();
+      const phone = push.newBrowser();
+      await turnOn(shared);
+      await turnOn(phone);
+
+      await responseOf(become(shared, learnerId, base.instructor));
+
+      expect(await pushedTo(shared, phone)).toEqual([0, 1]);
+    });
+
+    it("as the same person keeps it", async () => {
+      const browser = push.newBrowser();
+      await turnOn(browser);
+      await responseOf(become(browser, learnerId, base.user));
+      expect(await pushedTo(browser)).toEqual([1]);
+    });
+  });
+
+  it("stops the last person's push when someone new signs up", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await responseOf(
+      waysIn["signing up with an email that has an account"](
+        shared,
+        learnerId,
+        { ...base.user, name: "New", email: "new@example.com" }
+      )
+    );
+    expect(await pushedTo(shared)).toEqual([0]);
+  });
+
+  it("has push off for the next person", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await signOut(shared);
+    expect(await visit(shared, base.instructor.id)).toMatchObject({
+      body: { endpoint: null, wanted: false },
+    });
+  });
+
+  it("gives push back to someone who returns", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await signOut(shared);
+    await turnOn(shared, base.instructor.id);
+    await signOut(shared, base.instructor.id);
+
+    expect(await visit(shared, learnerId)).toMatchObject({
+      body: { endpoint: null, wanted: true },
+    });
+    await turnOn(shared);
+    expect(await pushedTo(shared)).toEqual([1]);
+  });
+
+  it("doesn't give it back to someone who turned it off", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await postPush(shared, learnerId, { intent: "turn-off" });
+    await signOut(shared);
+    expect(await visit(shared, learnerId)).toMatchObject({
+      body: { wanted: false },
+    });
+  });
+
+  it("stops push on the next page after a session just ended", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    expect(await visit(shared, null)).toMatchObject({
+      status: 200,
+      body: { endpoint: null, wanted: false },
+    });
+    expect(await pushedTo(shared)).toEqual([0]);
+  });
+
+  it("stops push when someone else is there on the next page", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await visit(shared, base.instructor.id);
+    expect(await pushedTo(shared)).toEqual([0]);
+  });
+
+  it("stops push when nobody, or someone else, clicks one", async () => {
+    for (const clickedBy of [null, base.instructor.id]) {
+      const shared = push.newBrowser();
+      await turnOn(shared);
+      expect(await pushedTo(shared)).toEqual([1]);
+      await open(clickedBy, shared.received[0].event, shared);
+      expect(await pushedTo(shared)).toEqual([0]);
+    }
+  });
+
+  it("keeps someone's own push when they click one left behind", async () => {
+    const shared = push.newBrowser();
+    await turnOn(shared);
+    await pushedTo(shared);
+    await turnOn(shared, base.instructor.id);
+    await open(base.instructor.id, shared.received[0].event, shared);
+    expect(await setup(shared, base.instructor.id)).toMatchObject(
+      endpointOf(shared)
+    );
+  });
+
+  it("refuses a page that was opened by someone else", async () => {
+    const shared = push.newBrowser();
+    const stale = await postPush(shared, base.instructor.id, {
+      intent: "turn-on",
+      person: String(learnerId),
+      ...shared.subscription,
+    });
+    expect(stale).toMatchObject({ status: 409 });
+    expect(await setup(shared, base.instructor.id)).toMatchObject({
+      endpoint: null,
+    });
+  });
+});
+
+describe("a browser nobody visits", () => {
+  const DAY_MS = 24 * 3_600_000;
+  const start = Date.now();
+  const onDay = async (day: number) => {
+    vi.setSystemTime(start + day * DAY_MS);
+    await runJob({ now: new Date() });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+  });
+
+  it("loses its subscription after 30 days, and gets it back", async () => {
+    const browser = push.newBrowser();
+    await turnOn(browser);
+    await onDay(29);
+    expect(await setup(browser)).toMatchObject(endpointOf(browser));
+    await onDay(31);
+    expect(await visit(browser, learnerId)).toMatchObject({
+      body: { endpoint: null, wanted: true },
+    });
+  });
+
+  it("isn't pushed to after 30 days, however late the job runs", async () => {
+    const browser = push.newBrowser();
+    await turnOn(browser);
+    vi.setSystemTime(start + 31 * DAY_MS);
+    await reply();
+    await runJob({ now: new Date() });
+    expect(browser.received).toEqual([]);
+  });
+
+  it("counts from the last visit", async () => {
+    const browser = push.newBrowser();
+    await turnOn(browser);
+    await onDay(20);
+    await visit(browser, learnerId);
+    await onDay(49);
+    expect(await setup(browser)).toMatchObject(endpointOf(browser));
+  });
+
+  it("is forgotten after 12 months without that person", async () => {
+    const browser = push.newBrowser();
+    await turnOn(browser);
+    await signOut(browser);
+    await onDay(364);
+    expect(await setup(browser)).toMatchObject({ wanted: true });
+    // Someone else's visits don't count.
+    await visit(browser, base.instructor.id);
+    await onDay(366);
+    expect(await setup(browser)).toMatchObject({ wanted: false });
+  });
+
+  it("is recognised for a year after each visit", async () => {
+    const browser = push.newBrowser();
+    await turnOn(browser);
+    const result = await pushRoute.action(
+      await routeArgs({
+        pattern: "/api/push",
+        params: {},
+        userId: learnerId,
+        form: { intent: "visit" },
+        cookie: browser.cookie,
+      })
+    );
+    const cookie = new Headers(result.init?.headers).get("Set-Cookie");
+    expect(cookie).toContain("cadence_browser=");
+    expect(cookie).toContain("Max-Age=31536000");
   });
 });
 

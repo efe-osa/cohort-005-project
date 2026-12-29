@@ -1,7 +1,8 @@
-import { NavLink, Form } from "react-router";
+import { NavLink } from "react-router";
 import { useSyncExternalStore } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
+import { LeaveForm } from "~/components/leave-form";
 import { NotificationBell } from "~/components/notification-feed";
 import { UserAvatar } from "~/components/user-avatar";
 import {
@@ -268,7 +269,7 @@ export function Sidebar({
             >
               <Settings className="size-4" />
             </NavLink>
-            <Form method="post" action="/api/logout">
+            <LeaveForm method="post" action="/api/logout">
               <button
                 type="submit"
                 title="Sign out"
@@ -276,7 +277,7 @@ export function Sidebar({
               >
                 <LogOut className="size-4" />
               </button>
-            </Form>
+            </LeaveForm>
           </div>
         )}
       </div>
