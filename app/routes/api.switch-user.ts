@@ -1,6 +1,7 @@
 import { redirect } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/api.switch-user";
+import { requireDevelopment } from "~/lib/dev-only";
 import { setCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
 
@@ -9,6 +10,8 @@ const switchUserSchema = z.object({
 });
 
 export async function action({ request, url }: Route.ActionArgs) {
+  requireDevelopment();
+
   const formData = await request.formData();
   const parsed = parseFormData(formData, switchUserSchema);
 

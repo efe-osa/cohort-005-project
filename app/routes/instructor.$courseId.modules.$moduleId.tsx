@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { data, isRouteErrorResponse } from "react-router";
 import { formatDuration } from "~/lib/utils";
+import { signInMessage } from "~/lib/sign-in-message";
 import { z } from "zod";
 
 const paramsSchema = z.object({
@@ -123,7 +124,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
-    throw data("Select a user from the DevUI panel to manage courses.", {
+    throw data(signInMessage("to manage courses"), {
       status: 401,
     });
   }

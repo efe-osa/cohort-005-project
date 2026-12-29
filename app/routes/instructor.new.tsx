@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Route } from "./+types/instructor.new";
 import { getCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
+import { signInMessage } from "~/lib/sign-in-message";
 import { UserRole } from "~/db/schema";
 import { db } from "~/db";
 import { users, categories, courses, CourseStatus } from "~/db/schema";
@@ -91,7 +92,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
-    throw data("Select a user from the DevUI panel to create a course.", {
+    throw data(signInMessage("to create a course"), {
       status: 401,
     });
   }
@@ -332,7 +333,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else if (error.status === 403) {
       title = "Access denied";
       message =

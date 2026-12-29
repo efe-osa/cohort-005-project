@@ -7,15 +7,11 @@ import { CourseStatus } from "~/db/schema";
 import { BookOpen, GraduationCap, Users, ArrowRight, User, Moon, Sun } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { DevUI } from "~/components/dev-ui";
-import { getCurrentUserId, getDevCountry } from "~/lib/session";
-import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
+import { getDevUIData } from "~/lib/dev-ui.server";
+import { getCurrentUserId } from "~/lib/session";
 import { eq, like, and, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { courses, categories, users, modules, lessons } from "~/db/schema";
-
-function getAllUsers() {
-  return db.select().from(users).all();
-}
 
 function getUserById(id: number) {
   return db.select().from(users).where(eq(users.id, id)).get();
@@ -118,28 +114,22 @@ export async function loader({ request }: Route.LoaderArgs) {
     lessonCount: getLessonCountForCourse(course.id),
   }));
   const categories = getAllCategories();
-  const users = getAllUsers();
   const currentUserId = await getCurrentUserId(request);
   const currentUser = currentUserId ? getUserById(currentUserId) : null;
-  const devCountry = await getDevCountry(request);
-  const countryTierInfo = getCountryTierInfo(devCountry);
 
   return {
     featuredCourses: featured,
     totalCourses: courses.length,
     totalCategories: categories.length,
-    users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? { id: currentUser.id, name: currentUser.name, role: currentUser.role }
       : null,
-    devCountry,
-    countryTierInfo,
-    countries: COUNTRIES,
+    devUI: await getDevUIData(request),
   };
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
-  const { featuredCourses, totalCourses, totalCategories, users, currentUser, devCountry, countryTierInfo, countries } = loaderData;
+  const { featuredCourses, totalCourses, totalCategories, currentUser, devUI } = loaderData;
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -301,13 +291,9 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         </div>
       </footer>
 
-      <DevUI
-        users={users}
-        currentUser={currentUser}
-        devCountry={devCountry}
-        countryTierInfo={countryTierInfo}
-        countries={countries}
-      />
+      {import.meta.env.DEV && devUI && (
+        <DevUI currentUser={currentUser} {...devUI} />
+      )}
     </div>
   );
 }

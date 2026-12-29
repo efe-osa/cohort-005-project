@@ -51,6 +51,7 @@ import {
 import { data, isRouteErrorResponse } from "react-router";
 import { z } from "zod";
 import { parseFormData, parseParams } from "~/lib/validation";
+import { signInMessage } from "~/lib/sign-in-message";
 
 const quizParamsSchema = z.object({
   courseId: z.coerce.number().int(),
@@ -281,7 +282,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
-    throw data("Select a user from the DevUI panel.", { status: 401 });
+    throw data(signInMessage(), { status: 401 });
   }
 
   const user = getUserById(currentUserId);
@@ -1178,7 +1179,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       message =
         typeof error.data === "string"
           ? error.data
-          : "Please select a user from the DevUI panel.";
+          : signInMessage();
     } else if (error.status === 403) {
       title = "Access denied";
       message =
