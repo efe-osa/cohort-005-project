@@ -56,7 +56,40 @@ export function useFakeKnock() {
     triggers: [] as Trigger[],
     /** The body of every request received, as it was sent. */
     sent: [] as string[],
+    /**
+     * Refuse someone's sixth feed read in a second, as Knock does. Off by
+     * default, because tests read much faster than people do.
+     */
+    limitsReads: false,
+    /** Puts something straight into a feed, as if it had been sent earlier. */
+    deliver(
+      recipient: string,
+      workflow: string,
+      data: Record<string, unknown>
+    ) {
+      people.add(recipient);
+      messages.unshift({
+        id: `message_${messages.length + 1}`,
+        recipient,
+        workflow,
+        data,
+        insertedAt: new Date().toISOString(),
+        seenAt: null,
+      });
+    },
   };
+
+  const reads: { recipient: string; at: number }[] = [];
+
+  /** Tier 2: 5 a second for each person. */
+  function overLimit(recipient: string) {
+    const now = Date.now();
+    const recent = reads.filter(
+      (read) => read.recipient === recipient && now - read.at < 1_000
+    );
+    reads.push({ recipient, at: now });
+    return knock.limitsReads && recent.length >= 5;
+  }
 
   function trigger(workflow: string, body: string, key: string | null) {
     const { recipients, data = {} } = triggerSchema.parse(JSON.parse(body));
@@ -81,29 +114,21 @@ export function useFakeKnock() {
       }
     }
 
-    for (const id of ids) {
-      people.add(id);
-      messages.unshift({
-        id: `message_${messages.length + 1}`,
-        recipient: id,
-        workflow,
-        data,
-        insertedAt: new Date().toISOString(),
-        seenAt: null,
-      });
-    }
+    for (const id of ids) knock.deliver(id, workflow, data);
     const response = { workflow_run_id: crypto.randomUUID() };
     if (key !== null) accepted.set(key, { body, response });
     return json(response);
   }
 
   function feed(recipient: string, search: URLSearchParams) {
+    if (overLimit(recipient)) return failure(429, "rate_limit_exceeded");
     const wanted = z
       .record(z.unknown())
       .parse(JSON.parse(search.get("trigger_data") ?? "{}"));
     const matching = messages.filter(
       (message) =>
         message.recipient === recipient &&
+        (search.get("status") !== "unseen" || message.seenAt === null) &&
         Object.entries(wanted).every(([k, v]) => message.data[k] === v)
     );
     const size = Number(search.get("page_size") ?? 50);
@@ -140,6 +165,8 @@ export function useFakeKnock() {
 
   function markSeen(body: string) {
     const { message_ids } = batchSchema.parse(JSON.parse(body));
+    // Knock documents no maximum. 50 is the most it was tried with.
+    if (message_ids.length > 50) return failure(422, "invalid_params");
     const marked = messages.filter(({ id }) => message_ids.includes(id));
     for (const message of marked) message.seenAt ??= new Date().toISOString();
     return json(marked.map(({ id }) => ({ __typename: "Message", id })));

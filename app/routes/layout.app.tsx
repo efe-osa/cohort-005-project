@@ -1,11 +1,12 @@
 import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { IconStrip } from "~/components/icon-strip";
-import { NotificationFeedProvider } from "~/components/notification-feed";
+import { NotificationFeedProvider } from "~/components/notification-state";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
 import { getDevUIData } from "~/lib/dev-ui.server";
+import { tabInAddress } from "~/lib/notifications/feed";
 import { readFeed } from "~/lib/notifications/feed.server";
 import { getCurrentUserId } from "~/lib/session";
 import { eq, and, or, sql, desc } from "drizzle-orm";
@@ -177,12 +178,15 @@ const FEED_TIMEOUT_MS = 1_500;
  * The feed, so that the first HTML has the count. Null when moving around the
  * app, which mustn't wait for Knock: the page keeps the feed it already has.
  */
-async function getFirstFeed(request: Request, userId: number) {
+async function getFirstFeed(request: Request, url: URL, userId: number) {
   if (new URL(request.url).pathname.endsWith(".data")) return null;
-  return readFeed(userId, { timeoutMs: FEED_TIMEOUT_MS });
+  return readFeed(userId, {
+    tab: tabInAddress(url) ?? "All",
+    timeoutMs: FEED_TIMEOUT_MS,
+  });
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request, url }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
   const currentUser = currentUserId ? getUserById(currentUserId) : null;
 
@@ -216,7 +220,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         }
       : null,
     recentCourses,
-    feed: currentUser ? await getFirstFeed(request, currentUser.id) : null,
+    feed: currentUser ? await getFirstFeed(request, url, currentUser.id) : null,
     devUI: await getDevUIData(request),
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
   };

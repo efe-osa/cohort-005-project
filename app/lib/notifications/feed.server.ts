@@ -1,13 +1,22 @@
+import { setTimeout } from "node:timers/promises";
 import { data } from "react-router";
 import { z } from "zod";
 import { NotificationType } from "~/db/schema";
 import { knockIdOf } from "~/lib/users.server";
 import { definitions } from "./definitions.server";
-import type { Feed, FeedItem } from "./feed";
+import {
+  AREAS,
+  type Area,
+  type Feed,
+  type FeedItem,
+  type OlderItems,
+  type Tab,
+} from "./feed";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import { findWaiting } from "./waiting.server";
 
-/** How many the popover shows. */
-const LATEST = 10;
+/** The most Knock gives at once. Tabs are worked out from this many. */
+const PAGE = 50;
 
 type Entry = Awaited<
   ReturnType<NonNullable<ReturnType<typeof connectToKnock>>["readFeed"]>
@@ -16,17 +25,25 @@ type Entry = Awaited<
 /** The user id must come from the session, never from the request. */
 export async function readFeed(
   userId: number,
-  { timeoutMs = 5_000 } = {}
+  { tab = "All", timeoutMs = 5_000 }: { tab?: Tab; timeoutMs?: number } = {}
 ): Promise<Feed> {
   const knock = connectToKnock();
   if (!knock) return { status: "not-set-up" };
 
-  let page;
+  // One deadline for both reads.
+  const signal = AbortSignal.timeout(timeoutMs);
+  let latest;
+  let inTab = null;
   try {
-    page = await knock.readFeed(knockIdOf(userId), {
-      limit: LATEST,
-      timeoutMs,
-    });
+    const knockId = knockIdOf(userId);
+    latest = await knock.readFeed(knockId, { limit: PAGE, signal });
+    if (tab !== "All" && latest.page_info.after !== null) {
+      inTab = await knock.readFeed(knockId, {
+        limit: PAGE,
+        having: { area: tab },
+        signal,
+      });
+    }
   } catch (error) {
     console.error(
       `[notifications] Couldn't read a feed: ${describeKnockError(error)}`
@@ -34,11 +51,71 @@ export async function readFeed(
     return { status: "failed" };
   }
 
+  const all = toItems(latest.entries);
+  const open = inTab
+    ? toItems(inTab.entries)
+    : all.filter((item) => item.area === tab);
+  const unseen = latest.meta.unseen_count;
+  const tabs = toTabs(all, unseen, open);
+
+  // An old link can ask for a tab that this person doesn't have.
+  const isThere = tab !== "All" && tabs.some((shown) => shown.tab === tab);
   return {
     status: "ready",
-    items: page.entries.flatMap((entry) => toItem(entry) ?? []),
-    unseen: page.meta.unseen_count,
+    ...(isThere
+      ? { tab, items: open, next: inTab?.page_info.after ?? null }
+      : { tab: "All", items: all, next: latest.page_info.after }),
+    unseen,
+    tabs,
+    waiting: all.length === 0 ? findWaiting(userId) : null,
   };
+}
+
+/** The next page of a tab. `after` is the `next` of the page before it. */
+export async function readOlder(
+  userId: number,
+  tab: Tab,
+  after: string
+): Promise<OlderItems> {
+  const knock = connectToKnock();
+  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
+
+  try {
+    const page = await knock.readFeed(knockIdOf(userId), {
+      limit: PAGE,
+      after,
+      ...(tab !== "All" && { having: { area: tab } }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    return { items: toItems(page.entries), next: page.page_info.after };
+  } catch (error) {
+    console.error(
+      `[notifications] Couldn't read older ones: ${describeKnockError(error)}`
+    );
+    throw data("Couldn't load older Notifications", { status: 503 });
+  }
+}
+
+/**
+ * Nobody needs tabs until their Notifications are in two areas. Those in the
+ * open tab can all be older than the latest ones, which the rest are counted
+ * from: asking Knock for each count would pass its rate limit.
+ */
+function toTabs(latest: FeedItem[], unseen: number, open: FeedItem[]) {
+  const known = [...latest, ...open];
+  const areas = AREAS.filter((area) => known.some((i) => i.area === area));
+  if (areas.length < 2) return [];
+
+  const count = (items: FeedItem[], area: Area) =>
+    items.filter((i) => i.area === area && !i.seen).length;
+  return [
+    { tab: "All" as const, unseen },
+    ...areas.map((area) => ({
+      tab: area,
+      // They overlap, so the larger count is the fuller one.
+      unseen: Math.max(count(latest, area), count(open, area)),
+    })),
+  ];
 }
 
 /**
@@ -54,8 +131,8 @@ export async function markSeen(userId: number, eventId: string) {
   try {
     const page = await knock.readFeed(knockIdOf(userId), {
       limit: 1,
-      eventId,
-      timeoutMs: 5_000,
+      having: { event_id: eventId },
+      signal: AbortSignal.timeout(5_000),
     });
     found = page.entries.map(({ id }) => id);
     if (found.length > 0) await knock.markSeen(found);
@@ -68,22 +145,73 @@ export async function markSeen(userId: number, eventId: string) {
   if (found.length === 0) throw data("Notification not found", { status: 404 });
 }
 
+// Someone can read their feed 5 times a second, and their open pages are
+// reading it too.
+const PAUSE_MS = 500;
+
+/**
+ * Marks everything in one of the person's tabs as seen. Anything that arrived
+ * after `upTo` is left, because they can't have known about it.
+ */
+export async function markAllSeen(userId: number, tab: Tab, upTo: string) {
+  const knock = connectToKnock();
+  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
+
+  try {
+    const knockId = knockIdOf(userId);
+    // All found first, because marking them changes what the next page holds.
+    const pages: Entry[][] = [];
+    let after: string | null = null;
+    do {
+      if (after !== null) await setTimeout(PAUSE_MS);
+      const page: Awaited<ReturnType<typeof knock.readFeed>> =
+        await knock.readFeed(knockId, {
+          limit: PAGE,
+          unseenOnly: true,
+          ...(after !== null && { after }),
+          ...(tab !== "All" && { having: { area: tab } }),
+          signal: AbortSignal.timeout(5_000),
+        });
+      pages.push(page.entries);
+      after = page.page_info.after;
+    } while (after !== null);
+
+    for (const page of pages) {
+      const known = page.filter(
+        (entry) => Date.parse(entry.inserted_at) <= Date.parse(upTo)
+      );
+      if (known.length > 0) await knock.markSeen(known.map(({ id }) => id));
+    }
+  } catch (error) {
+    console.error(
+      `[notifications] Couldn't mark all as seen: ${describeKnockError(error)}`
+    );
+    throw data("Couldn't mark those as seen", { status: 503 });
+  }
+}
+
 const envelopeSchema = z.object({
   event_id: z.string(),
   occurred_at: z.string(),
+  // The one saved with the event, because that's what Knock filters on.
+  area: z.enum(AREAS).nullable().catch(null),
 });
 
-/** Null for something Cadence didn't send. */
+/** Leaves out anything Cadence didn't send. */
+function toItems(entries: Entry[]) {
+  return entries.flatMap((entry) => toItem(entry) ?? []);
+}
+
 function toItem(entry: Entry): FeedItem | null {
   const envelope = envelopeSchema.safeParse(entry.data);
   const type = z.nativeEnum(NotificationType).safeParse(entry.source.key);
   if (!envelope.success || !type.success) return null;
 
-  const { area, button, describe } = definitions[type.data];
+  const { button, describe } = definitions[type.data];
   return {
     id: envelope.data.event_id,
     type: type.data,
-    area,
+    area: envelope.data.area,
     ...describe(entry.data),
     button,
     seen: !!entry.seen_at,
