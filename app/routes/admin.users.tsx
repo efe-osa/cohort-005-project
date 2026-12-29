@@ -119,7 +119,7 @@ export async function action({ request }: Route.ActionArgs) {
 
   if (intent === "update-role") {
     const { userId, role } = parsed.data;
-    updateUserRole(userId, role);
+    updateUserRole(userId, role, currentUserId);
     return { success: true };
   }
 

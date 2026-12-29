@@ -6,6 +6,8 @@ import {
   lessons,
   modules,
   NotificationType,
+  UserRole,
+  users,
 } from "~/db/schema";
 import { canOpenCourse } from "~/lib/access.server";
 import { knockIdOf } from "~/lib/users.server";
@@ -82,6 +84,7 @@ export function createComment(
         .get();
 
       if (parent) notifyOfReply(tx, comment, parent.userId, course.courseId);
+      else notifyOfDiscussion(tx, comment, course.instructorId);
 
       return comment;
     },
@@ -107,5 +110,30 @@ function notifyOfReply(
     recipients: [starterId],
     causedBy: reply.userId,
     occurredAt: reply.createdAt,
+  });
+}
+
+/** Tells the course's instructor, unless a Platform Admin started it. */
+function notifyOfDiscussion(
+  tx: Transaction,
+  discussion: typeof comments.$inferSelect,
+  instructorId: number
+) {
+  const starter = tx
+    .select({ role: users.role })
+    .from(users)
+    .where(eq(users.id, discussion.userId))
+    .get();
+  if (starter?.role === UserRole.Admin) return;
+
+  saveEvent(tx, NotificationType.NewDiscussion, {
+    references: {
+      starter_id: knockIdOf(discussion.userId),
+      comment_id: discussion.id,
+      lesson_id: discussion.lessonId,
+    },
+    recipients: [instructorId],
+    causedBy: discussion.userId,
+    occurredAt: discussion.createdAt,
   });
 }

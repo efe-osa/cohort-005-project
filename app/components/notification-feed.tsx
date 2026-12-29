@@ -1,6 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Bell, Check, Reply, type LucideIcon } from "lucide-react";
+import {
+  Bell,
+  BookOpen,
+  Check,
+  CircleCheck,
+  CircleX,
+  MessageSquare,
+  ReceiptText,
+  Reply,
+  Ticket,
+  UserCog,
+  type LucideIcon,
+} from "lucide-react";
 import { Popover } from "radix-ui";
 import { toast } from "sonner";
 import { useNotificationFeed } from "~/components/notification-state";
@@ -15,6 +27,13 @@ import { cn, formatRelativeTime } from "~/lib/utils";
 
 const icons: Record<NotificationType, LucideIcon> = {
   [NotificationType.NewReply]: Reply,
+  [NotificationType.NewDiscussion]: MessageSquare,
+  [NotificationType.CourseStatusChanged]: BookOpen,
+  [NotificationType.SeatClaimed]: Ticket,
+  [NotificationType.RoleChanged]: UserCog,
+  [NotificationType.NewRefundRequest]: ReceiptText,
+  [NotificationType.RefundRequestApproved]: CircleCheck,
+  [NotificationType.RefundRequestDeclined]: CircleX,
 };
 
 // ─── Bell and popover ───
