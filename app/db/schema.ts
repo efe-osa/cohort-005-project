@@ -72,16 +72,16 @@ export enum PushType {
 
 /** One per refund email. They all use the same workflow at Knock. */
 export enum EmailType {
-  RefundRequested = "refund-requested-email",
-  RefundApproved = "refund-approved-email",
-  RefundDeclined = "refund-declined-email",
+  RefundRequestMade = "refund-request-made-email",
+  RefundRequestApproved = "refund-request-approved-email",
+  RefundRequestDeclined = "refund-request-declined-email",
 }
 
 export enum OutboxStatus {
   /** Not accepted by Knock yet, whether or not it has been tried. */
   Pending = "pending",
   Accepted = "accepted",
-  /** Given up on. Only the repair command touches it from here. */
+  /** Given up on. The job never sends it again, but the repair command can. */
   Failed = "failed",
   /** Knock isn't set up here, so it will never be sent. Development only. */
   Skipped = "skipped",
@@ -452,8 +452,8 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
 });
 
 // Events for Knock. Each is saved in the same transaction as the change that
-// caused it, and sent by the background job. What is sent never changes after
-// that, because Knock rejects a repeated key with different content.
+// caused it, and sent by the background job. What is sent never changes after the
+// first try, because Knock rejects a repeated key with different content.
 export const outboxEvents = sqliteTable(
   "outbox_events",
   {
@@ -490,7 +490,7 @@ export const outboxEvents = sqliteTable(
     // Why the last try failed: a status and a code, never Knock's own message.
     lastError: text("last_error"),
     // Set once Knock has refused the event outright, and kept until it's sent.
-    // Events refused for the same reason share it. See `alerts.server.ts`.
+    // Events refused for the same reason share it. See `problems.server.ts`.
     rejection: text("rejection"),
     gaveUpAt: text("gave_up_at"),
     // For an email Knock accepted: when to ask next whether it was delivered.

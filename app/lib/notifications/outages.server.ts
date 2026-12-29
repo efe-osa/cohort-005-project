@@ -1,7 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outages } from "~/db/schema";
 import { raiseAlert, type Alert } from "./alerts.server";
+import { prepareOnce } from "./prepared.server";
 
 /** Whether the developer has been told about it, and it isn't over yet. */
 export function isKnownOutage(area: string, key: string) {
@@ -12,6 +13,14 @@ export function isKnownOutage(area: string, key: string) {
     .get();
   return outage !== undefined;
 }
+
+const outagesIn = prepareOnce(() =>
+  db
+    .select()
+    .from(outages)
+    .where(eq(outages.area, sql.placeholder("area")))
+    .prepare()
+);
 
 /**
  * Tells the developer once about each thing that is broken. Call it at every run
@@ -32,8 +41,7 @@ export function trackOutages(
   now: Date
 ) {
   const { failing } = found;
-  const inArea = eq(outages.area, area);
-  const known = db.select().from(outages).where(inArea).all();
+  const known = outagesIn().all({ area });
   const past = known.filter(({ key }) => !failing.some((f) => f.key === key));
 
   if (failing.length === 0 && past.length === 0) return;
@@ -55,7 +63,7 @@ export function trackOutages(
     for (const { key, lastFailedAt } of past) {
       if (workedAt === null || workedAt <= lastFailedAt) continue;
       tx.delete(outages)
-        .where(and(inArea, eq(outages.key, key)))
+        .where(and(eq(outages.area, area), eq(outages.key, key)))
         .run();
     }
   });

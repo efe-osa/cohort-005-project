@@ -12,15 +12,36 @@ import {
   type OlderItems,
   type Tab,
 } from "./feed";
-import { connectToKnock, describeKnockError } from "./knock.server";
+import {
+  connectToKnock,
+  describeKnockError,
+  type KnockConnection,
+} from "./knock.server";
 import { findWaiting } from "./waiting.server";
 
 /** The most Knock gives at once. Tabs are worked out from this many. */
 const PAGE = 50;
 
-type Entry = Awaited<
-  ReturnType<NonNullable<ReturnType<typeof connectToKnock>>["readFeed"]>
->["entries"][number];
+type Page = Awaited<ReturnType<KnockConnection["readFeed"]>>;
+type Entry = Page["entries"][number];
+
+/**
+ * Asks Knock for something that someone is waiting for. If that fails, `problem`
+ * is logged and they are told `answer`.
+ */
+async function askKnock<Result>(
+  ask: (knock: KnockConnection) => Promise<Result>,
+  { problem, answer }: { problem: string; answer: string }
+) {
+  const knock = connectToKnock();
+  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
+  try {
+    return await ask(knock);
+  } catch (error) {
+    console.error(`[notifications] ${problem}: ${describeKnockError(error)}`);
+    throw data(answer, { status: 503 });
+  }
+}
 
 /** The user id must come from the session, never from the request. */
 export async function readFeed(
@@ -77,23 +98,21 @@ export async function readOlder(
   tab: Tab,
   after: string
 ): Promise<OlderItems> {
-  const knock = connectToKnock();
-  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
-
-  try {
-    const page = await knock.readFeed(knockIdOf(userId), {
-      limit: PAGE,
-      after,
-      ...(tab !== "All" && { having: { area: tab } }),
-      signal: AbortSignal.timeout(5_000),
-    });
-    return { items: toItems(page.entries), next: page.page_info.after };
-  } catch (error) {
-    console.error(
-      `[notifications] Couldn't read older ones: ${describeKnockError(error)}`
-    );
-    throw data("Couldn't load older Notifications", { status: 503 });
-  }
+  return askKnock(
+    async (knock) => {
+      const page = await knock.readFeed(knockIdOf(userId), {
+        limit: PAGE,
+        after,
+        ...(tab !== "All" && { having: { area: tab } }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      return { items: toItems(page.entries), next: page.page_info.after };
+    },
+    {
+      problem: "Couldn't read older ones",
+      answer: "Couldn't load older Notifications",
+    }
+  );
 }
 
 /**
@@ -124,24 +143,22 @@ function toTabs(latest: FeedItem[], unseen: number, open: FeedItem[]) {
  * only for 30 days, and a Notification can wait unseen for longer.
  */
 export async function markSeen(userId: number, eventId: string) {
-  const knock = connectToKnock();
-  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
-
-  let found;
-  try {
-    const page = await knock.readFeed(knockIdOf(userId), {
-      limit: 1,
-      having: { event_id: eventId },
-      signal: AbortSignal.timeout(5_000),
-    });
-    found = page.entries.map(({ id }) => id);
-    if (found.length > 0) await knock.markSeen(found);
-  } catch (error) {
-    console.error(
-      `[notifications] Couldn't mark as seen: ${describeKnockError(error)}`
-    );
-    throw data("Couldn't mark that as seen", { status: 503 });
-  }
+  const found = await askKnock(
+    async (knock) => {
+      const page = await knock.readFeed(knockIdOf(userId), {
+        limit: 1,
+        having: { event_id: eventId },
+        signal: AbortSignal.timeout(5_000),
+      });
+      const ids = page.entries.map(({ id }) => id);
+      if (ids.length > 0) await knock.markSeen(ids);
+      return ids;
+    },
+    {
+      problem: "Couldn't mark as seen",
+      answer: "Couldn't mark that as seen",
+    }
+  );
   if (found.length === 0) throw data("Notification not found", { status: 404 });
 }
 
@@ -154,40 +171,37 @@ const PAUSE_MS = 500;
  * after `upTo` is left, because they can't have known about it.
  */
 export async function markAllSeen(userId: number, tab: Tab, upTo: string) {
-  const knock = connectToKnock();
-  if (!knock) throw data("Notifications aren't set up here", { status: 503 });
-
-  try {
-    const knockId = knockIdOf(userId);
-    // All found first, because marking them changes what the next page holds.
-    const pages: Entry[][] = [];
-    let after: string | null = null;
-    do {
-      if (after !== null) await setTimeout(PAUSE_MS);
-      const page: Awaited<ReturnType<typeof knock.readFeed>> =
-        await knock.readFeed(knockId, {
+  await askKnock(
+    async (knock) => {
+      const knockId = knockIdOf(userId);
+      // All found first, because marking them changes what the next page holds.
+      const pages: Entry[][] = [];
+      let after: string | null = null;
+      do {
+        if (after !== null) await setTimeout(PAUSE_MS);
+        const page: Page = await knock.readFeed(knockId, {
           limit: PAGE,
           unseenOnly: true,
           ...(after !== null && { after }),
           ...(tab !== "All" && { having: { area: tab } }),
           signal: AbortSignal.timeout(5_000),
         });
-      pages.push(page.entries);
-      after = page.page_info.after;
-    } while (after !== null);
+        pages.push(page.entries);
+        after = page.page_info.after;
+      } while (after !== null);
 
-    for (const page of pages) {
-      const known = page.filter(
-        (entry) => Date.parse(entry.inserted_at) <= Date.parse(upTo)
-      );
-      if (known.length > 0) await knock.markSeen(known.map(({ id }) => id));
+      for (const page of pages) {
+        const known = page.filter(
+          (entry) => Date.parse(entry.inserted_at) <= Date.parse(upTo)
+        );
+        if (known.length > 0) await knock.markSeen(known.map(({ id }) => id));
+      }
+    },
+    {
+      problem: "Couldn't mark all as seen",
+      answer: "Couldn't mark those as seen",
     }
-  } catch (error) {
-    console.error(
-      `[notifications] Couldn't mark all as seen: ${describeKnockError(error)}`
-    );
-    throw data("Couldn't mark those as seen", { status: 503 });
-  }
+  );
 }
 
 const envelopeSchema = z.object({

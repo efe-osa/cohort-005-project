@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { addUser } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -370,14 +371,6 @@ describe("an empty feed", () => {
       .run();
   }
 
-  function addUser(name: string, role: schema.UserRole) {
-    return testDb
-      .insert(schema.users)
-      .values({ name, email: `${name}@example.com`, role })
-      .returning()
-      .get().id;
-  }
-
   const waiting = async (as: number) => (await readTab(undefined, as)).waiting;
 
   it("points a Platform Admin to open Refund Requests", async () => {
@@ -403,7 +396,7 @@ describe("an empty feed", () => {
 
     startDiscussion();
 
-    expect(await waiting(base.instructor.id)).toBe("questions");
+    expect(await waiting(base.instructor.id)).toBe("discussions");
     expect(await waiting(other)).toBeNull();
     expect(await waiting(userId)).toBeNull();
   });

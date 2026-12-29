@@ -9,7 +9,10 @@ import type { PushChoice } from "./push";
 type Person = { id: number; role: UserRole };
 
 const types: (Omit<PushChoice, "on"> & {
-  /** Whether their choice is shown. It's kept either way. */
+  /**
+   * Whether they see its switch, and so may be pushed it. Their choice is kept
+   * either way.
+   */
   isFor(person: Person): boolean;
 })[] = [
   { type: PushType.Replies, area: "Learning", isFor: () => true },
@@ -55,12 +58,19 @@ export function choosePushType(userId: number, type: PushType, on: boolean) {
       .where(and(eq(pushTypesOff.userId, userId), eq(pushTypesOff.type, type)))
       .run();
   } else {
-    db.insert(pushTypesOff).values({ userId, type }).onConflictDoNothing().run();
+    db.insert(pushTypesOff)
+      .values({ userId, type })
+      .onConflictDoNothing()
+      .run();
   }
 }
 
-/** Those of these people who have the type on. */
-export function whoHasTypeOn<P extends { id: number }>(
+/**
+ * Those of these people who have the type on. Someone who doesn't see its switch
+ * counts as off, because they couldn't turn it off. A course's instructor can
+ * have lost that role.
+ */
+export function whoHasTypeOn<P extends Person>(
   tx: Transaction,
   people: P[],
   type: PushType
@@ -79,7 +89,8 @@ export function whoHasTypeOn<P extends { id: number }>(
     )
     .all()
     .map(({ userId }) => userId);
-  return people.filter(({ id }) => !off.includes(id));
+  const isFor = types.find((shown) => shown.type === type)?.isFor;
+  return people.filter((person) => isFor?.(person) && !off.includes(person.id));
 }
 
 function hasBoughtSomething(userId: number) {

@@ -58,6 +58,8 @@ type PushState = {
   notNow: () => Promise<void>;
   /** The types this person could receive. They apply in every browser. */
   choices: PushChoice[];
+  /** Then nothing would ever be pushed, even where push is on. */
+  everyTypeIsOff: boolean;
   /** The types whose switch is being saved. */
   saving: PushType[];
   /** Gives back false if it didn't work. */
@@ -237,6 +239,7 @@ export function PushProvider({
         canOffer: status === "off" && offerTo === person && !asking && !busy,
         notNow: () => refuse("not-now"),
         choices,
+        everyTypeIsOff: choices.every(({ on }) => !on),
         saving: [...unsaved.keys()],
         choose,
       }}

@@ -14,6 +14,14 @@ export function formatPrice(cents: number | null | undefined): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+/**
+ * An amount of money as it reads in a sentence: "$49", or "$49.50". For what
+ * someone paid, so unlike a price, 0 is "$0" and never "Free".
+ */
+export function formatAmount(cents: number): string {
+  return `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
+}
+
 /** Whole days between an ISO timestamp and now. Negative values clamp to 0. */
 export function daysSince(iso: string): number {
   const elapsed = Date.now() - new Date(iso).getTime();

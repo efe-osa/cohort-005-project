@@ -1,16 +1,21 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import {
+  buySeats,
+  changeRole,
+  claimSeat,
+  courseStatus,
+  editCourseStatus,
+  manageCourseStatus,
+  roleOf,
+  seatsOf,
+} from "~/test/course-actions";
+import { addUser, enrol } from "~/test/people";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 import * as questionsRoute from "./instructor.questions";
-import * as courseEditorRoute from "./instructor.$courseId";
-import * as manageCoursesRoute from "./admin.courses";
-import * as manageUsersRoute from "./admin.users";
-import * as purchaseRoute from "./courses.$slug.purchase";
-import * as redeemRoute from "./redeem.$code";
-import * as teamRoute from "./team";
 import { getAccess } from "~/lib/access.server";
 
 const current = vi.hoisted(() => ({ db: undefined as unknown }));
@@ -27,21 +32,6 @@ let base: ReturnType<typeof seedBaseData>;
 let adminId: number;
 let lessonId: number;
 let otherLessonId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
-
-function enrol(userId: number) {
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId, courseId: base.course.id })
-    .run();
-}
 
 beforeEach(() => {
   testDb = createTestDb();
@@ -124,99 +114,6 @@ async function startDiscussion() {
   return discussion.id;
 }
 
-async function editCourseStatus(userId: number, status: string) {
-  return responseOf(
-    courseEditorRoute.action(
-      await routeArgs({
-        pattern: "/instructor/:courseId",
-        params: { courseId: String(base.course.id) },
-        userId,
-        form: { intent: "update-status", status },
-      })
-    )
-  );
-}
-
-async function manageCourseStatus(userId: number, status: string) {
-  return responseOf(
-    manageCoursesRoute.action(
-      await routeArgs({
-        pattern: "/admin/courses",
-        params: {},
-        userId,
-        form: {
-          intent: "update-status",
-          courseId: String(base.course.id),
-          status,
-        },
-      })
-    )
-  );
-}
-
-async function courseStatus() {
-  const { courses } = await manageCoursesRoute.loader(
-    await routeArgs({ pattern: "/admin/courses", params: {}, userId: adminId })
-  );
-  return courses.find((course) => course.id === base.course.id)?.status;
-}
-
-async function changeRole(byUserId: number, userId: number, role: string) {
-  return responseOf(
-    manageUsersRoute.action(
-      await routeArgs({
-        pattern: "/admin/users",
-        params: {},
-        userId: byUserId,
-        form: { intent: "update-role", userId: String(userId), role },
-      })
-    )
-  );
-}
-
-async function roleOf(userId: number) {
-  const { users } = await manageUsersRoute.loader(
-    await routeArgs({ pattern: "/admin/users", params: {}, userId: adminId })
-  );
-  return users.find((user) => user.id === userId)?.role;
-}
-
-async function buySeats(quantity: number) {
-  await responseOf(
-    purchaseRoute.action(
-      await routeArgs({
-        pattern: "/courses/:slug/purchase",
-        params: { slug },
-        userId: base.user.id,
-        country: "US",
-        form: { intent: "confirm-team-purchase", quantity: String(quantity) },
-      })
-    )
-  );
-  return seats();
-}
-
-async function seats() {
-  const team = await teamRoute.loader(
-    await routeArgs({ pattern: "/team", params: {}, userId: base.user.id })
-  );
-  return team.couponRows;
-}
-
-async function claimSeat(code: string, userId: number, country = "US") {
-  return responseOf(
-    redeemRoute.action(
-      await routeArgs({
-        pattern: "/redeem/:code",
-        params: { code },
-        userId,
-        country,
-        form: { intent: "confirm-redeem" },
-      })
-    )
-  );
-}
-
 async function isEnrolled(userId: number) {
   const { request } = await routeArgs({
     pattern: "/courses/:slug",
@@ -228,7 +125,9 @@ async function isEnrolled(userId: number) {
 
 /** How many Seats are Claimed, as the Team page shows them. */
 async function claimedSeats() {
-  return (await seats()).filter((seat) => seat.redeemedByEmail !== null).length;
+  return (await seatsOf(base.user.id)).filter(
+    (seat) => seat.redeemedByEmail !== null
+  ).length;
 }
 
 // ─── Tests ───
@@ -328,14 +227,14 @@ describe("changing a course's status", () => {
     expect(await editCourseStatus(base.instructor.id, "draft")).toMatchObject({
       body: { success: true, field: "status" },
     });
-    expect(await courseStatus()).toBe("draft");
+    expect(await courseStatus(adminId)).toBe("draft");
   });
 
   it("works from Manage Courses", async () => {
     expect(await manageCourseStatus(adminId, "archived")).toMatchObject({
       body: { success: true },
     });
-    expect(await courseStatus()).toBe("archived");
+    expect(await courseStatus(adminId)).toBe("archived");
   });
 
   it("refuses people who may not, both ways", async () => {
@@ -347,7 +246,7 @@ describe("changing a course's status", () => {
     expect(await manageCourseStatus(base.instructor.id, "draft")).toMatchObject(
       { status: 403 }
     );
-    expect(await courseStatus()).toBe("published");
+    expect(await courseStatus(adminId)).toBe("published");
   });
 });
 
@@ -356,23 +255,23 @@ describe("changing a role", () => {
     expect(await changeRole(adminId, base.user.id, "instructor")).toMatchObject(
       { body: { success: true } }
     );
-    expect(await roleOf(base.user.id)).toBe("instructor");
+    expect(await roleOf(adminId, base.user.id)).toBe("instructor");
   });
 
   it("is only for Platform Admins", async () => {
     expect(await changeRole(base.user.id, base.user.id, "admin")).toMatchObject(
       { status: 403 }
     );
-    expect(await roleOf(base.user.id)).toBe("student");
+    expect(await roleOf(adminId, base.user.id)).toBe("student");
   });
 });
 
 describe("claiming a Seat", () => {
   it("marks the Seat Claimed and enrols the person", async () => {
-    const [seat] = await buySeats(2);
+    const [seat] = await buySeats(base.user.id, 2);
     const mia = addUser("Mia");
 
-    expect(await claimSeat(seat.code, mia)).toMatchObject({
+    expect(await claimSeat(seat, mia)).toMatchObject({
       status: 302,
       location: `/courses/${slug}/welcome`,
     });
@@ -382,29 +281,29 @@ describe("claiming a Seat", () => {
   });
 
   it("leaves the Seat Unclaimed if the person can't be enrolled", async () => {
-    const [seat] = await buySeats(1);
+    const [seat] = await buySeats(base.user.id, 1);
     const mia = addUser("Mia");
     testDb.run(
       sql`create trigger fail_enrolment before insert on enrollments
           begin select raise(abort, 'enrolment failed'); end`
     );
 
-    await expect(claimSeat(seat.code, mia)).rejects.toThrow();
+    await expect(claimSeat(seat, mia)).rejects.toThrow();
     expect(await claimedSeats()).toBe(0);
 
     testDb.run(sql`drop trigger fail_enrolment`);
-    expect(await claimSeat(seat.code, mia)).toMatchObject({ status: 302 });
+    expect(await claimSeat(seat, mia)).toMatchObject({ status: 302 });
     expect(await isEnrolled(mia)).toBe(true);
   });
 
   it("gives a Seat to only one of two people claiming it at once", async () => {
-    const [seat] = await buySeats(1);
+    const [seat] = await buySeats(base.user.id, 1);
     const mia = addUser("Mia");
     const ben = addUser("Ben");
 
     const results = await Promise.all([
-      claimSeat(seat.code, mia),
-      claimSeat(seat.code, ben),
+      claimSeat(seat, mia),
+      claimSeat(seat, ben),
     ]);
 
     expect(results.map(({ status }) => status).sort()).toEqual([302, 400]);
@@ -415,15 +314,15 @@ describe("claiming a Seat", () => {
   });
 
   it("refuses someone already enrolled, or in another country", async () => {
-    const [seat] = await buySeats(1);
+    const [seat] = await buySeats(base.user.id, 1);
     const mia = addUser("Mia");
     const ben = addUser("Ben");
     enrol(ben);
 
-    expect(await claimSeat(seat.code, mia, "IN")).toMatchObject({
+    expect(await claimSeat(seat, mia, "IN")).toMatchObject({
       status: 400,
     });
-    expect(await claimSeat(seat.code, ben)).toMatchObject({ status: 400 });
+    expect(await claimSeat(seat, ben)).toMatchObject({ status: 400 });
     expect(await claimedSeats()).toBe(0);
   });
 });

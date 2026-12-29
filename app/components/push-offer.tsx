@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { usePush } from "~/components/push-state";
 import { Button } from "~/components/ui/button";
-import type { PushChoice } from "~/lib/notifications/push";
+import { PUSH_HELP, type PushChoice } from "~/lib/notifications/push";
 import { cn } from "~/lib/utils";
 
 /**
@@ -15,6 +15,27 @@ export function usePushOffer(isAbout: (choice: PushChoice) => boolean) {
     push !== null &&
     push.canOffer &&
     push.choices.some((choice) => choice.on && isAbout(choice))
+  );
+}
+
+/** The offer as a box on a page. Render it only while `usePushOffer` allows. */
+export function PushOfferBox({
+  id,
+  question,
+  className,
+}: {
+  id?: string;
+  question: string;
+  className?: string;
+}) {
+  return (
+    <PushOffer
+      id={id}
+      className={cn("rounded-md border bg-muted/50 p-3", className)}
+    >
+      <p className="font-medium">{question}</p>
+      <p className="mt-1 text-muted-foreground">{PUSH_HELP}</p>
+    </PushOffer>
   );
 }
 

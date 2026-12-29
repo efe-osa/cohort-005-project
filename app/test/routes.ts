@@ -76,6 +76,13 @@ export async function routeArgs<
   };
 }
 
+/** The status and headers given to `data()`. Undefined for anything else. */
+export function initOf(value: unknown) {
+  return typeof value === "object" && value !== null && "init" in value
+    ? (value.init as ResponseInit | null)
+    : undefined;
+}
+
 /**
  * The status and body of a response that a loader or an action throws or
  * returns, whether it came from `data()` or `redirect()`.
@@ -87,14 +94,11 @@ export async function responseOf(result: Promise<unknown>) {
     return { status: value.status, location: value.headers.get("Location") };
   }
   if (value instanceof Error) throw value;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "init" in value &&
-    "data" in value
-  ) {
-    const init = value.init as ResponseInit | null;
-    return { status: init?.status ?? 200, body: value.data };
+  if (typeof value === "object" && value !== null && "data" in value) {
+    const init = initOf(value);
+    if (init !== undefined) {
+      return { status: init?.status ?? 200, body: value.data };
+    }
   }
   return { status: 200, body: value };
 }

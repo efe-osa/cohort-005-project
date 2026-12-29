@@ -1,11 +1,13 @@
-import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, pushSends, pushSubscriptions, users } from "~/db/schema";
 import { definitions, shorten } from "./definitions.server";
 import { isEmail } from "./email.server";
+import { errorName } from "./errors.server";
 import type { NotificationText } from "./feed";
-import type { Transaction } from "./outbox.server";
-import { reportPushProblems, type PushAnswer } from "./push-problems.server";
+import type { OutboxEvent, Transaction } from "./outbox.server";
+import { prepareOnce } from "./prepared.server";
+import { reportPushProblems, type ServiceAnswer } from "./push-problems.server";
 import {
   pushKeys,
   sendPush,
@@ -13,17 +15,14 @@ import {
   type PushMessage,
 } from "./push-services.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
+import { DAY_MS } from "./time";
 
 // Sent side by side. The rest wait for the next run, as events do.
 const PUSHES_PER_RUN = 50;
 
-const DAY_MS = 24 * 60 * 60_000;
-
 // Keeps a push well inside the 4 KB the services allow, whatever someone is
 // called. Browsers show far less.
 const LONGEST_BODY = 300;
-
-type OutboxEvent = typeof outboxEvents.$inferSelect;
 
 /**
  * Saves a push for every browser where a recipient has push on, if they had the
@@ -58,9 +57,8 @@ export function savePushes(tx: Transaction, event: OutboxEvent) {
 
 type Subscription = typeof pushSubscriptions.$inferSelect;
 
-/** Sends the pushes that are due: new ones first, then those tried before. */
-export async function sendPushes(now: Date) {
-  const due = db
+const duePushes = prepareOnce(() =>
+  db
     .select({ send: pushSends, event: outboxEvents, to: pushSubscriptions })
     .from(pushSends)
     .innerJoin(outboxEvents, eq(pushSends.eventId, outboxEvents.id))
@@ -71,20 +69,24 @@ export async function sendPushes(now: Date) {
     .where(
       or(
         isNull(pushSends.nextTryAt),
-        lte(pushSends.nextTryAt, now.toISOString())
+        lte(pushSends.nextTryAt, sql.placeholder("now"))
       )
     )
     .orderBy(asc(pushSends.nextTryAt), asc(outboxEvents.occurredAt))
     .limit(PUSHES_PER_RUN)
-    .all();
+    .prepare()
+);
 
-  const answers: PushAnswer[] = [];
+/** Sends the pushes that are due: new ones first, then those tried before. */
+export async function sendPushes(now: Date) {
+  const due = duePushes().all({ now: now.toISOString() });
+
+  const answers: ServiceAnswer[] = [];
   await Promise.all(
     due.map(({ send, event, to }) =>
       sendOne(send, event, to, { now, answers }).catch((error: unknown) => {
-        const name = error instanceof Error ? error.name : "unknown error";
         console.error(
-          `[notifications] Couldn't handle the push of ${event.type} ${event.id}: ${name}`
+          `[notifications] Couldn't handle the push of ${event.type} ${event.id}: ${errorName(error)}`
         );
       })
     )
@@ -96,7 +98,7 @@ async function sendOne(
   send: typeof pushSends.$inferSelect,
   event: OutboxEvent,
   to: Subscription,
-  { now, answers }: { now: Date; answers: PushAnswer[] }
+  { now, answers }: { now: Date; answers: ServiceAnswer[] }
 ) {
   const isThisOne = and(
     eq(pushSends.eventId, event.id),

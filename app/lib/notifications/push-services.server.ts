@@ -1,13 +1,42 @@
-import { generateRequestDetails } from "web-push";
+import { createECDH } from "node:crypto";
+import { generateRequestDetails, getVapidHeaders } from "web-push";
+import { errorName } from "./errors.server";
+import { missingSettings } from "./settings.server";
 
 // The only file that talks to the push services: Google's, Mozilla's, Apple's
 // and Microsoft's. Which one is up to the browser.
 
-const SETTINGS = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"] as const;
-
-export function missingPushSettings(): string[] {
-  return SETTINGS.filter((name) => !process.env[name]);
+export function missingPushSettings() {
+  return missingSettings(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"]);
 }
+
+/** The keys if they can't sign a push, such as after a bad paste. */
+export function invalidPushSettings(): string[] {
+  const keys = pushKeys();
+  if (!keys || isPair(keys)) return [];
+  return ["VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, which don't make a pair"];
+}
+
+/** Stricter than Node, which skips characters that a key can't hold. */
+const URL_SAFE_BASE64 = /^[A-Za-z0-9_-]+$/;
+
+function isPair({ publicKey, privateKey }: PushKeys) {
+  // web-push doesn't check this either, and the services would reject the push.
+  if (![publicKey, privateKey].every((key) => URL_SAFE_BASE64.test(key))) {
+    return false;
+  }
+  const secret = Buffer.from(privateKey, "base64url");
+  if (secret.length !== 32) return false;
+  const pair = createECDH("prime256v1");
+  try {
+    pair.setPrivateKey(secret);
+  } catch {
+    return false;
+  }
+  return pair.getPublicKey().equals(Buffer.from(publicKey, "base64url"));
+}
+
+type PushKeys = NonNullable<ReturnType<typeof pushKeys>>;
 
 /** Null if push isn't set up here. */
 export function pushKeys() {
@@ -62,7 +91,10 @@ export type PushResult =
   | { outcome: "accepted" }
   /** The service no longer knows this browser. */
   | { outcome: "forgotten"; reason: string }
-  /** Down, silent or busy. `retryAfter` is when it asked us to come back. */
+  /**
+   * Down, silent or busy, or our own key can't sign, which a restart with the
+   * right one mends. `retryAfter` is when the service asked us to come back.
+   */
   | { outcome: "unavailable"; reason: string; retryAfter: Date | null }
   /** Something is wrong with our key or with the push itself. */
   | { outcome: "rejected"; reason: string }
@@ -74,28 +106,42 @@ export async function sendPush(
   to: Address,
   message: PushMessage,
   options: {
-    keys: NonNullable<ReturnType<typeof pushKeys>>;
+    keys: PushKeys;
     /** How long the service keeps it for a browser it can't reach. */
     secondsLeft: number;
     now: Date;
   }
 ): Promise<PushResult> {
-  let request: RequestInit;
+  let request: { headers: Headers; body: Uint8Array<ArrayBuffer> | null };
   try {
     request = writeRequest(to, message, options);
   } catch (error) {
-    return { outcome: "not-sent", reason: nameOf(error) };
+    return { outcome: "not-sent", reason: errorName(error) };
+  }
+  // Apart from the rest, because if this fails it's our fault, not the
+  // browser's, and it fails for every push.
+  try {
+    request.headers.set("Authorization", sign(to, options.keys));
+  } catch {
+    const reason = "couldn't sign it, so check the VAPID keys and APP_URL";
+    return { outcome: "unavailable", reason, retryAfter: null };
   }
 
   let response: Response;
   try {
     response = await fetch(to.endpoint, {
       ...request,
+      method: "POST",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
     await response.body?.cancel();
   } catch (error) {
-    return { outcome: "unavailable", reason: nameOf(error), retryAfter: null };
+    return {
+      outcome: "unavailable",
+      reason: errorName(error),
+      retryAfter: null,
+    };
   }
 
   const { ok, status, headers } = response;
@@ -107,10 +153,6 @@ export async function sendPush(
     return { outcome: "unavailable", reason, retryAfter };
   }
   return { outcome: "rejected", reason };
-}
-
-function nameOf(error: unknown) {
-  return error instanceof Error ? error.name : "unknown error";
 }
 
 /** The header holds a number of seconds or a date. */
@@ -128,11 +170,11 @@ type Address = { endpoint: string; p256dh: string; auth: string };
 function writeRequest(
   to: Address,
   message: PushMessage,
-  { keys, secondsLeft }: Parameters<typeof sendPush>[2]
-): RequestInit {
+  { secondsLeft }: { secondsLeft: number }
+) {
   if (!isPushAddress(to.endpoint)) throw new Error("Not a push service");
 
-  // The library encrypts and signs. `fetch` sends, because the library's own
+  // The library encrypts. `fetch` sends, because the library's own
   // time limit doesn't cover an answer that starts and never ends.
   const { headers, body } = generateRequestDetails(
     { endpoint: to.endpoint, keys: { p256dh: to.p256dh, auth: to.auth } },
@@ -141,7 +183,6 @@ function writeRequest(
       TTL: secondsLeft,
       // A repeat takes the place of the first if that is still waiting.
       topic: message.event,
-      vapidDetails: { subject: contactAddress(), ...keys },
     }
   );
   // `fetch` works out the length itself.
@@ -150,10 +191,16 @@ function writeRequest(
     if (name !== "Content-Length") sent.set(name, String(value));
   }
 
-  return {
-    method: "POST",
-    headers: sent,
-    body: body && new Uint8Array(body),
-    redirect: "manual",
-  };
+  return { headers: sent, body: body && new Uint8Array(body) };
+}
+
+/** Shows the service that the push is from us. */
+function sign(to: Address, { publicKey, privateKey }: PushKeys) {
+  return getVapidHeaders(
+    new URL(to.endpoint).origin,
+    contactAddress(),
+    publicKey,
+    privateKey,
+    "aes128gcm"
+  ).Authorization;
 }

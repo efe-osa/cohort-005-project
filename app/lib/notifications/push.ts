@@ -31,6 +31,17 @@ export type PushSetup =
 export const REFUSALS = ["not-now", "blocked", "unsupported"] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
+/** What push does for someone, wherever it's offered or can be turned on. */
+export const PUSH_HELP =
+  "Get told on this device, even when Cadence is closed.";
+
+/** Why someone can't have push, where the bell and Settings say the same. */
+export const NO_PUSH = {
+  blocked: "Push is blocked in this browser",
+  "ios-unsupported": "Push isn't available on iPhone or iPad yet",
+  "not-set-up": "Push isn't set up here",
+} as const;
+
 /** Shown in place of "Push is on" when nothing would ever be pushed. */
 export const EVERY_TYPE_OFF =
   "Push is on in this browser, but every type is turned off";

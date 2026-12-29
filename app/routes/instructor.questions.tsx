@@ -15,8 +15,8 @@ import { cn, daysSince, formatRelativeTime } from "~/lib/utils";
 import {
   createComment,
   getCommentById,
-  getCourseForLesson,
 } from "~/lib/comments.server";
+import { getCourseForLesson } from "~/lib/lessons.server";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
 import { parseFormData } from "~/lib/validation";
 import { signInMessage } from "~/lib/sign-in-message";

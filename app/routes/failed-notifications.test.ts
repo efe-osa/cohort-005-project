@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { createUser, enrol } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -55,19 +56,8 @@ afterEach(() => {
 });
 
 function addLearner(name: string) {
-  const learner = testDb
-    .insert(schema.users)
-    .values({
-      name,
-      email: `${name}@example.com`,
-      role: schema.UserRole.Student,
-    })
-    .returning()
-    .get();
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId: learner.id, courseId: base.course.id })
-    .run();
+  const learner = createUser(name);
+  enrol(learner.id);
   return learner;
 }
 
@@ -131,7 +121,15 @@ describe("retrying", () => {
     await replyTo(addLearner("Ada").id);
     knock.state = "down";
     const triedAt: number[] = [];
-    for (let time = start + 1_000; time < start + 2 * HOUR; time += 5_000) {
+    // Every second while the gaps still grow, as the server does. Fewer after
+    // that, to keep the test quick.
+    const step = (time: number) =>
+      time <= start + 40 * MINUTE ? 1_000 : 5_000;
+    for (
+      let time = start + 1_000;
+      time < start + 2 * HOUR;
+      time += step(time)
+    ) {
       errors.mockClear();
       await runJob({ now: new Date(time) });
       if (errors.mock.calls.length > 0) triedAt.push(time);

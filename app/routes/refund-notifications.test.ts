@@ -1,6 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { withoutOutbox } from "~/test/outbox";
+import { addUser } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -27,14 +29,6 @@ let testDb: ReturnType<typeof createTestDb>;
 let knock: ReturnType<typeof useFakeKnock>;
 let buyerId: number;
 let adminId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
 
 function setPrice(price: number) {
   testDb.update(schema.courses).set({ price }).run();
@@ -162,16 +156,6 @@ function expectNoDetailsSent() {
   }
 }
 
-/** Makes saving any event fail, for as long as `action` runs. */
-async function withBrokenOutbox(action: () => Promise<unknown>) {
-  testDb.run(
-    sql`create trigger break_outbox before insert on outbox_events
-        begin select raise(abort, 'no'); end`
-  );
-  await action().catch(() => {});
-  testDb.run(sql`drop trigger break_outbox`);
-}
-
 const KNOCK_ID = /^cadence_[0-9a-f]{32}$/;
 
 describe("a New Refund Request", () => {
@@ -236,7 +220,7 @@ describe("a New Refund Request", () => {
 
   it("isn't made if its event can't be saved", async () => {
     await buy(buyerId);
-    await withBrokenOutbox(() => ask(buyerId));
+    await withoutOutbox(() => expect(ask(buyerId)).rejects.toThrow());
     await runJob({ now: new Date() });
 
     expect(await openRequests()).toEqual([]);
@@ -419,8 +403,8 @@ describe("a decision on a Refund Request", () => {
 
   it("isn't made if its event can't be saved", async () => {
     const requestId = await makeRequest();
-    await withBrokenOutbox(() => approve(requestId));
-    await withBrokenOutbox(() => decline(requestId));
+    await withoutOutbox(() => expect(approve(requestId)).rejects.toThrow());
+    await withoutOutbox(() => expect(decline(requestId)).rejects.toThrow());
     await runJob({ now: new Date() });
 
     expect(await openRequests()).toMatchObject([{ id: requestId }]);
@@ -467,6 +451,14 @@ describe("refund emails", () => {
       .flat()
       .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
       .join("\n");
+
+  it("don't stop the request if development's address for links is wrong", async () => {
+    vi.stubEnv("APP_URL", "localhost:3000");
+    await makeRequest();
+    await runJob({ now: new Date() });
+
+    expect(emailsSent()).toHaveLength(1);
+  });
 
   it("confirm the request, with a link to it", async () => {
     const id = await makeRequest();
@@ -549,7 +541,7 @@ describe("refund emails", () => {
 
   it("are saved with the change or not at all", async () => {
     await buy(buyerId);
-    await withBrokenOutbox(() => ask(buyerId));
+    await withoutOutbox(() => expect(ask(buyerId)).rejects.toThrow());
     expect(await openRequests()).toEqual([]);
     await runJob({ now: new Date() });
     expect(emailsSent()).toEqual([]);
@@ -603,10 +595,10 @@ describe("refund emails", () => {
 
     expect(emailsSent()).toEqual([]);
     expect(logged()).toContain(
-      `refund-requested-email for Refund Request ${id}`
+      `refund-request-made-email for Refund Request ${id}`
     );
     expect(logged()).toContain(
-      `refund-declined-email for Refund Request ${id}`
+      `refund-request-declined-email for Refund Request ${id}`
     );
     for (const detail of ["@", "$49", "Test", DECLINE_REASON]) {
       expect(logged()).not.toContain(detail);
@@ -668,7 +660,7 @@ describe("refund emails", () => {
       knock.state = "up";
       knock.forgetKeys();
       const { output } = await repairCommand(["list"]);
-      const id = /(\w{32}).*refund-requested-email/.exec(output)?.[1];
+      const id = /(\w{32}).*refund-request-made-email/.exec(output)?.[1];
       if (!id) throw new Error("The email isn't listed as failed.");
       return id;
     }

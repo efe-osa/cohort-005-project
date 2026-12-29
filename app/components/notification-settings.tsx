@@ -7,7 +7,9 @@ import { Switch } from "~/components/ui/switch";
 import { PushType } from "~/db/schema";
 import {
   EVERY_TYPE_OFF,
+  NO_PUSH,
   NOTIFICATION_SETTINGS_ID,
+  PUSH_HELP,
 } from "~/lib/notifications/push";
 import { cn } from "~/lib/utils";
 
@@ -41,7 +43,7 @@ function BrowserPush() {
   switch (push.status) {
     case "ios-unsupported":
       return (
-        <Explanation title="Push isn't available on iPhone or iPad yet">
+        <Explanation title={NO_PUSH[push.status]}>
           You can turn it on in a browser on a computer or an Android phone.
         </Explanation>
       );
@@ -54,14 +56,14 @@ function BrowserPush() {
       );
     case "blocked":
       return (
-        <Explanation title="Push is blocked in this browser">
+        <Explanation title={NO_PUSH[push.status]}>
           To use it, allow notifications for Cadence in your browser&apos;s site
           settings, then reload this page.
         </Explanation>
       );
     case "not-set-up":
       return (
-        <Explanation title="Push isn't set up here">
+        <Explanation title={NO_PUSH[push.status]}>
           See &ldquo;Push&rdquo; in README.md.
         </Explanation>
       );
@@ -73,16 +75,13 @@ function BrowserPush() {
       );
   }
 
-  const { status, busy, turnOn, turnOff, choices } = push;
-  const everyTypeIsOff = choices.every(({ on }) => !on);
+  const { status, busy, turnOn, turnOff, everyTypeIsOff } = push;
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="space-y-1">
         <Label htmlFor="push">Push in this browser</Label>
         <p id="push-help" className="text-sm text-muted-foreground">
-          {status === "on" && everyTypeIsOff
-            ? `${EVERY_TYPE_OFF}.`
-            : "Get told on this device, even when Cadence is closed."}
+          {status === "on" && everyTypeIsOff ? `${EVERY_TYPE_OFF}.` : PUSH_HELP}
         </p>
       </div>
       <Switch
@@ -105,7 +104,7 @@ function BrowserPush() {
 const typeLabels: Record<PushType, string> = {
   [PushType.Replies]: "Replies",
   [PushType.RefundDecisions]: "Refund decisions",
-  [PushType.NewDiscussions]: "New Discussions",
+  [PushType.NewDiscussions]: "New discussions",
   [PushType.CourseStatusChanges]: "Course status changes",
   [PushType.NewRefundRequests]: "New refund requests",
 };

@@ -1,6 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "~/db";
 import { coupons, enrollments, NotificationType, purchases } from "~/db/schema";
+import { isUserEnrolled } from "~/lib/access.server";
 import { saveEvent } from "~/lib/notifications/outbox.server";
 import { getSeatCounts } from "~/lib/refunds.server";
 import { knockIdOf } from "~/lib/users.server";
@@ -12,18 +13,6 @@ export function getSeatByCode(code: string) {
     .from(coupons)
     .where(and(eq(coupons.code, code), isNull(coupons.removedAt)))
     .get();
-}
-
-export function isUserEnrolled(userId: number, courseId: number) {
-  const existing = db
-    .select()
-    .from(enrollments)
-    .where(
-      and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
-    )
-    .get();
-
-  return !!existing;
 }
 
 type ClaimResult =

@@ -4,14 +4,14 @@ import { toast } from "sonner";
 import { z } from "zod";
 import type { Route } from "./+types/settings";
 import { getCurrentUserId } from "~/lib/session";
-import { parseFormData } from "~/lib/validation";
+import { parseFormData, readLinkedId } from "~/lib/validation";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { NotificationSettings } from "~/components/notification-settings";
-import { PushOffer, usePushOffer } from "~/components/push-offer";
+import { PushOfferBox, usePushOffer } from "~/components/push-offer";
 import { useLinkedElement } from "~/components/use-linked-element";
 import {
   PushType,
@@ -38,20 +38,13 @@ const settingsSchema = z.object({
   bio: z.string().trim().optional(),
 });
 
-// See refundRequestLink. Coerced, so the parameter can be missing or nonsense.
-const linkedRefundRequestSchema = z.coerce.number().int().positive();
-
-/** The request a link asked for, or null if it isn't one of the Buyer's own. */
+/** The request a refundRequestLink asked for, or null if it isn't one of the Buyer's own. */
 function findLinkedRefundRequestId(
   url: string,
   { open, decided }: ReturnType<typeof listBuyerRefundRequests>
 ) {
-  const parsed = linkedRefundRequestSchema.safeParse(
-    new URL(url).searchParams.get(REFUND_REQUEST_PARAM)
-  );
-  if (!parsed.success) return null;
-
-  const linked = [...open, ...decided].find(({ id }) => id === parsed.data);
+  const asked = readLinkedId(url, REFUND_REQUEST_PARAM);
+  const linked = [...open, ...decided].find(({ id }) => id === asked);
   return linked?.id ?? null;
 }
 
@@ -181,18 +174,11 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
       </div>
 
       {isPushOffered && (
-        <PushOffer
+        <PushOfferBox
           id={PUSH_OFFER_ID}
-          className="mb-8 max-w-md scroll-mt-6 rounded-md border bg-muted/50 p-3"
-        >
-          <p className="font-medium">
-            Your refund request is with our team. Want to know when there&apos;s
-            a decision?
-          </p>
-          <p className="mt-1 text-muted-foreground">
-            Get told on this device, even when Cadence is closed.
-          </p>
-        </PushOffer>
+          className="mb-8 max-w-md scroll-mt-6"
+          question="Your refund request is with our team. Want to know when there's a decision?"
+        />
       )}
 
       <Card className="max-w-md">
