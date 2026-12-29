@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { addUser } from "~/test/people";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
@@ -28,14 +29,6 @@ let base: ReturnType<typeof seedBaseData>;
 let adminId: number;
 let lessonIds: number[];
 let log: ReturnType<typeof vi.spyOn>;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
 
 beforeEach(() => {
   testDb = createTestDb();

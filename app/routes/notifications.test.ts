@@ -1,7 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateVAPIDKeys } from "web-push";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { withoutOutbox } from "~/test/outbox";
+import { addUser, enrol } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -26,21 +28,6 @@ let base: ReturnType<typeof seedBaseData>;
 let knock: ReturnType<typeof useFakeKnock>;
 let lessonId: number;
 let learnerId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
-
-function enrol(userId: number) {
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId, courseId: base.course.id })
-    .run();
-}
 
 beforeEach(() => {
   testDb = createTestDb();
@@ -237,12 +224,9 @@ describe("a New Reply", () => {
 
   it("isn't created if the Reply fails", async () => {
     const discussionId = await startDiscussion();
-    testDb.run(
-      sql`create trigger fail_reply after insert on outbox_events
-          begin select raise(abort, 'no'); end`
+    await withoutOutbox(() =>
+      postOnLesson(base.instructor.id, "Like so.", discussionId)
     );
-    await postOnLesson(base.instructor.id, "Like so.", discussionId);
-    testDb.run(sql`drop trigger fail_reply`);
     await runJob({ now: new Date() });
 
     // Neither the Reply nor its event was kept.

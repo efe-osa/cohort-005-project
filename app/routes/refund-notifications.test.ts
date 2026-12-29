@@ -1,6 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { withoutOutbox } from "~/test/outbox";
+import { addUser } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -27,14 +29,6 @@ let testDb: ReturnType<typeof createTestDb>;
 let knock: ReturnType<typeof useFakeKnock>;
 let buyerId: number;
 let adminId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
 
 function setPrice(price: number) {
   testDb.update(schema.courses).set({ price }).run();
@@ -162,16 +156,6 @@ function expectNoDetailsSent() {
   }
 }
 
-/** Makes saving any event fail, for as long as `action` runs. */
-async function withBrokenOutbox(action: () => Promise<unknown>) {
-  testDb.run(
-    sql`create trigger break_outbox before insert on outbox_events
-        begin select raise(abort, 'no'); end`
-  );
-  await action().catch(() => {});
-  testDb.run(sql`drop trigger break_outbox`);
-}
-
 const KNOCK_ID = /^cadence_[0-9a-f]{32}$/;
 
 describe("a New Refund Request", () => {
@@ -236,7 +220,7 @@ describe("a New Refund Request", () => {
 
   it("isn't made if its event can't be saved", async () => {
     await buy(buyerId);
-    await withBrokenOutbox(() => ask(buyerId));
+    await withoutOutbox(() => expect(ask(buyerId)).rejects.toThrow());
     await runJob({ now: new Date() });
 
     expect(await openRequests()).toEqual([]);
@@ -419,8 +403,8 @@ describe("a decision on a Refund Request", () => {
 
   it("isn't made if its event can't be saved", async () => {
     const requestId = await makeRequest();
-    await withBrokenOutbox(() => approve(requestId));
-    await withBrokenOutbox(() => decline(requestId));
+    await withoutOutbox(() => expect(approve(requestId)).rejects.toThrow());
+    await withoutOutbox(() => expect(decline(requestId)).rejects.toThrow());
     await runJob({ now: new Date() });
 
     expect(await openRequests()).toMatchObject([{ id: requestId }]);
@@ -557,7 +541,7 @@ describe("refund emails", () => {
 
   it("are saved with the change or not at all", async () => {
     await buy(buyerId);
-    await withBrokenOutbox(() => ask(buyerId));
+    await withoutOutbox(() => expect(ask(buyerId)).rejects.toThrow());
     expect(await openRequests()).toEqual([]);
     await runJob({ now: new Date() });
     expect(emailsSent()).toEqual([]);

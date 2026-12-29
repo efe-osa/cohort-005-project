@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { createUser, enrol } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -55,19 +56,8 @@ afterEach(() => {
 });
 
 function addLearner(name: string) {
-  const learner = testDb
-    .insert(schema.users)
-    .values({
-      name,
-      email: `${name}@example.com`,
-      role: schema.UserRole.Student,
-    })
-    .returning()
-    .get();
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId: learner.id, courseId: base.course.id })
-    .run();
+  const learner = createUser(name);
+  enrol(learner.id);
   return learner;
 }
 

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { useFakeResend } from "~/test/fake-resend";
-import { responseOf, routeArgs } from "~/test/routes";
+import { routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
 import { repairCommand } from "~/lib/notifications/repair.server";
@@ -75,27 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Posts to the push route, and keeps the cookie it gives back. */
-async function postPush(browser: Browser, form: Record<string, string>) {
-  const result: unknown = await pushRoute.action(
-    await routeArgs({
-      pattern: "/api/push",
-      params: {},
-      userId: learnerId,
-      form,
-      cookie: browser.cookie,
-    })
-  );
-  if (typeof result === "object" && result !== null && "init" in result) {
-    const init = result.init as ResponseInit | null;
-    const cookie = new Headers(init?.headers).get("Set-Cookie");
-    if (cookie) browser.cookie = cookie.split(";")[0];
-  }
-  return responseOf(Promise.resolve(result));
-}
-
-const turnOn = (browser: Browser) =>
-  postPush(browser, { intent: "turn-on", ...browser.subscription });
+const turnOn = (browser: Browser) => turnPushOn(browser, learnerId);
 
 /** A browser where the Learner has push on. */
 async function learnersBrowser(
@@ -265,7 +246,7 @@ describe("a push that a service doesn't take", () => {
     await reply();
     push.state = "down";
     await runAt(start);
-    await postPush(left, { intent: "turn-off" });
+    await postPush(left, learnerId, { intent: "turn-off" });
 
     push.state = "up";
     await runAt(start + MINUTE);
@@ -361,7 +342,7 @@ describe("a browser the service has forgotten", () => {
     await reply();
     push.answers.google = { status: 410 };
     await runAt(start);
-    await postPush(browser, { intent: "turn-off" });
+    await postPush(browser, learnerId, { intent: "turn-off" });
     expect(await setup(browser)).toMatchObject({ wanted: false });
   });
 });

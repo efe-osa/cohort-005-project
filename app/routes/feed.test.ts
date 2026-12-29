@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { addUser } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -368,14 +369,6 @@ describe("an empty feed", () => {
       .insert(schema.comments)
       .values({ userId, lessonId: lesson.id, body: "How does this work?" })
       .run();
-  }
-
-  function addUser(name: string, role: schema.UserRole) {
-    return testDb
-      .insert(schema.users)
-      .values({ name, email: `${name}@example.com`, role })
-      .returning()
-      .get().id;
   }
 
   const waiting = async (as: number) => (await readTab(undefined, as)).waiting;

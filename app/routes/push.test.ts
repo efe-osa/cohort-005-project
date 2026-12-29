@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -68,37 +69,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Posts to the push route, and keeps the cookie it gives back. */
-async function postPush(
-  browser: Browser,
-  userId: number | null,
-  form: Record<string, string>
-) {
-  const result: unknown = await pushRoute
-    .action(
-      await routeArgs({
-        pattern: "/api/push",
-        params: {},
-        userId,
-        form,
-        cookie: browser.cookie,
-      })
-    )
-    .catch((thrown: unknown) => thrown);
-  if (typeof result === "object" && result !== null && "init" in result) {
-    const init = result.init as ResponseInit | null;
-    const cookie = new Headers(init?.headers).get("Set-Cookie");
-    if (cookie) browser.cookie = cookie.split(";")[0];
-  }
-  return responseOf(Promise.resolve(result));
-}
-
-async function turnOn(browser: Browser, userId: number | null = learnerId) {
-  return postPush(browser, userId, {
-    intent: "turn-on",
-    ...browser.subscription,
-  });
-}
+const turnOn = (browser: Browser, userId: number | null = learnerId) =>
+  turnPushOn(browser, userId);
 
 /** The instructor replies to the Learner's Discussion. */
 async function reply() {

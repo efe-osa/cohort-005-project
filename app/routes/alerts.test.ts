@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { addUser } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakeResend } from "~/test/fake-resend";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -31,14 +32,6 @@ let knock: ReturnType<typeof useFakeKnock>;
 let resend: ReturnType<typeof useFakeResend>;
 let adminId: number;
 let start: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
 
 beforeEach(() => {
   testDb = createTestDb();

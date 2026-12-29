@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -10,7 +11,6 @@ import { runJob } from "~/lib/notifications/job.server";
 import * as manageCoursesRoute from "./admin.courses";
 import * as reviewRoute from "./admin.refunds";
 import * as manageUsersRoute from "./admin.users";
-import * as pushRoute from "./api.push";
 import * as pushTypesRoute from "./api.push-types";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -78,17 +78,8 @@ afterEach(() => {
 /** A browser where this person has push on. */
 async function newBrowserOf(userId: number) {
   const browser = push.newBrowser();
-  const answer = await responseOf(
-    pushRoute.action(
-      await routeArgs({
-        pattern: "/api/push",
-        params: {},
-        userId,
-        form: { intent: "turn-on", ...browser.subscription },
-      })
-    )
-  );
-  expect(answer.status).toBe(200);
+  const { status } = await turnPushOn(browser, userId);
+  expect(status).toBe(200);
   return browser;
 }
 
