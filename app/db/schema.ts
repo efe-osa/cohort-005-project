@@ -556,6 +556,18 @@ export const pushSends = sqliteTable(
     subscriptionId: integer("subscription_id")
       .notNull()
       .references(() => pushSubscriptions.id, { onDelete: "cascade" }),
+    // Both null until the job first tries to send it.
+    firstTriedAt: text("first_tried_at"),
+    nextTryAt: text("next_try_at"),
+    // Why the last try failed: a status, or the name of an error.
+    lastError: text("last_error"),
   },
   (table) => [primaryKey({ columns: [table.eventId, table.subscriptionId] })]
 );
+
+// When each push service last took a push, so that the developer hears once
+// about one that stops. See `push-problems.server.ts`.
+export const pushServices = sqliteTable("push_services", {
+  service: text("service").primaryKey(),
+  lastAcceptedAt: text("last_accepted_at").notNull(),
+});

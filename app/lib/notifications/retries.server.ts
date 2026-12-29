@@ -15,10 +15,18 @@ export function givesUpAt(firstTriedAt: string) {
  * we have been trying already, so it doubles each time, up to 10 minutes. The
  * last answer is the time to give up.
  */
-export function nextTryAfter(firstTriedAt: string, now: Date) {
+export function nextTryAfter(
+  firstTriedAt: string,
+  now: Date,
+  /** When the other side asked us to come back, if it did. */
+  notBefore: Date | null = null
+) {
   const tryingForMs = now.getTime() - Date.parse(firstTriedAt);
   const gap = Math.min(Math.max(tryingForMs, SHORTEST_GAP_MS), LONGEST_GAP_MS);
   return new Date(
-    Math.min(now.getTime() + gap, givesUpAt(firstTriedAt).getTime())
+    Math.min(
+      Math.max(now.getTime() + gap, notBefore?.getTime() ?? 0),
+      givesUpAt(firstTriedAt).getTime()
+    )
   );
 }

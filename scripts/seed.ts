@@ -67,6 +67,7 @@ async function seed() {
   sqlite.exec(`
     DROP TABLE IF EXISTS developer_alerts;
     DROP TABLE IF EXISTS outages;
+    DROP TABLE IF EXISTS push_services;
     DROP TABLE IF EXISTS push_sends;
     DROP TABLE IF EXISTS push_subscriptions;
     DROP TABLE IF EXISTS outbox_events;
