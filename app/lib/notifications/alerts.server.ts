@@ -1,7 +1,8 @@
-import { asc, eq, lte } from "drizzle-orm";
+import { asc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "~/db";
 import { developerAlerts } from "~/db/schema";
+import { prepareOnce } from "./prepared.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
 // Tells the developer that something needs them. The only file that talks to
@@ -33,15 +34,19 @@ export function raiseAlert(alert: Alert, now: Date) {
     .run();
 }
 
-/** Emails the alerts that are due. Any that fail are tried again for a day. */
-export async function sendAlerts(now: Date) {
-  const due = db
+const dueAlerts = prepareOnce(() =>
+  db
     .select()
     .from(developerAlerts)
-    .where(lte(developerAlerts.nextTryAt, now.toISOString()))
+    .where(lte(developerAlerts.nextTryAt, sql.placeholder("now")))
     .orderBy(asc(developerAlerts.nextTryAt))
     .limit(20)
-    .all();
+    .prepare()
+);
+
+/** Emails the alerts that are due. Any that fail are tried again for a day. */
+export async function sendAlerts(now: Date) {
+  const due = dueAlerts().all({ now: now.toISOString() });
   await Promise.all(due.map((alert) => sendAlert(alert, now)));
 }
 

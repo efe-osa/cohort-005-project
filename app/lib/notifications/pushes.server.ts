@@ -1,10 +1,11 @@
-import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, pushSends, pushSubscriptions, users } from "~/db/schema";
 import { definitions, shorten } from "./definitions.server";
 import { isEmail } from "./email.server";
 import type { NotificationText } from "./feed";
 import type { Transaction } from "./outbox.server";
+import { prepareOnce } from "./prepared.server";
 import { reportPushProblems, type PushAnswer } from "./push-problems.server";
 import {
   pushKeys,
@@ -58,9 +59,8 @@ export function savePushes(tx: Transaction, event: OutboxEvent) {
 
 type Subscription = typeof pushSubscriptions.$inferSelect;
 
-/** Sends the pushes that are due: new ones first, then those tried before. */
-export async function sendPushes(now: Date) {
-  const due = db
+const duePushes = prepareOnce(() =>
+  db
     .select({ send: pushSends, event: outboxEvents, to: pushSubscriptions })
     .from(pushSends)
     .innerJoin(outboxEvents, eq(pushSends.eventId, outboxEvents.id))
@@ -71,12 +71,17 @@ export async function sendPushes(now: Date) {
     .where(
       or(
         isNull(pushSends.nextTryAt),
-        lte(pushSends.nextTryAt, now.toISOString())
+        lte(pushSends.nextTryAt, sql.placeholder("now"))
       )
     )
     .orderBy(asc(pushSends.nextTryAt), asc(outboxEvents.occurredAt))
     .limit(PUSHES_PER_RUN)
-    .all();
+    .prepare()
+);
+
+/** Sends the pushes that are due: new ones first, then those tried before. */
+export async function sendPushes(now: Date) {
+  const due = duePushes().all({ now: now.toISOString() });
 
   const answers: PushAnswer[] = [];
   await Promise.all(

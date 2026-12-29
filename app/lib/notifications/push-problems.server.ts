@@ -2,6 +2,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { db } from "~/db";
 import { pushSends, pushServices, pushSubscriptions } from "~/db/schema";
 import { isKnownOutage, trackOutages } from "./outages.server";
+import { prepareOnce } from "./prepared.server";
 import { serviceOf, type PushResult } from "./push-services.server";
 
 // Decides when the developer needs to hear about push: only when it looks broken
@@ -84,14 +85,8 @@ Events: ${[...ids].join(", ")}`,
   }));
 }
 
-const ALL_FAILING = { area: "push", key: "all failing" };
-
-/**
- * One outage lasts while a service that was failing still is, even if another
- * takes a push meanwhile. Otherwise that push would lead to a second alert.
- */
-function reportAllFailing(hasWorked: boolean, now: Date) {
-  const retrying = db
+const pushesRetried = prepareOnce(() =>
+  db
     .select({ send: pushSends, endpoint: pushSubscriptions.endpoint })
     .from(pushSends)
     .innerJoin(
@@ -99,7 +94,17 @@ function reportAllFailing(hasWorked: boolean, now: Date) {
       eq(pushSends.subscriptionId, pushSubscriptions.id)
     )
     .where(isNotNull(pushSends.lastError))
-    .all();
+    .prepare()
+);
+
+const ALL_FAILING = { area: "push", key: "all failing" };
+
+/**
+ * One outage lasts while a service that was failing still is, even if another
+ * takes a push meanwhile. Otherwise that push would lead to a second alert.
+ */
+function reportAllFailing(hasWorked: boolean, now: Date) {
+  const retrying = pushesRetried().all();
   if (retrying.length === 0 && !hasWorked) return;
 
   const accepted = lastAccepted();

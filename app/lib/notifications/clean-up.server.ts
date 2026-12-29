@@ -15,6 +15,7 @@ import {
   missingKnockSettings,
 } from "./knock.server";
 import type { Transaction } from "./outbox.server";
+import { prepareOnce } from "./prepared.server";
 import { gapAfter, givesUpAt } from "./retries.server";
 
 // Removes someone's Notification data when their account goes.
@@ -103,15 +104,19 @@ function removeFromEvents(tx: Transaction, knockId: string, now: Date) {
   }
 }
 
-/** Deletes people at Knock whose data is gone from Cadence. Part of the job. */
-export async function deletePeopleAtKnock(now: Date) {
-  const due = db
+const dueDeletions = prepareOnce(() =>
+  db
     .select()
     .from(knockDeletions)
-    .where(lte(knockDeletions.nextTryAt, now.toISOString()))
+    .where(lte(knockDeletions.nextTryAt, sql.placeholder("now")))
     .orderBy(asc(knockDeletions.nextTryAt))
     .limit(DELETIONS_PER_RUN)
-    .all();
+    .prepare()
+);
+
+/** Deletes people at Knock whose data is gone from Cadence. Part of the job. */
+export async function deletePeopleAtKnock(now: Date) {
+  const due = dueDeletions().all({ now: now.toISOString() });
   if (due.length === 0) return;
 
   const knock = connectToKnock();

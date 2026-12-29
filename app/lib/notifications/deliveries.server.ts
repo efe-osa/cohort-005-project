@@ -1,8 +1,9 @@
-import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, refundRequests } from "~/db/schema";
 import { EMAIL_WORKFLOW, isEmail } from "./email.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import { prepareOnce } from "./prepared.server";
 
 // Finds out which refund emails never arrived. Knock taking one says nothing
 // about that: it retries for 30 minutes, and a bounce can come hours later.
@@ -13,22 +14,28 @@ export function nextDeliveryCheck(now: Date) {
   return new Date(now.getTime() + CHECK_EVERY_MS).toISOString();
 }
 
+const dueCheck = prepareOnce(() =>
+  db
+    .select({ id: outboxEvents.id })
+    .from(outboxEvents)
+    .where(
+      and(
+        eq(outboxEvents.status, OutboxStatus.Accepted),
+        isNull(outboxEvents.undeliveredAt),
+        lte(outboxEvents.checkDeliveryAt, sql.placeholder("now"))
+      )
+    )
+    .limit(1)
+    .prepare()
+);
+
 /**
  * Asks Knock which emails weren't delivered, if any of ours is due a check. We
  * ask about each until its event is deleted, which is also as far back as
  * Knock's log goes: 30 days.
  */
 export async function checkDeliveries(now: Date) {
-  const isDue = and(
-    eq(outboxEvents.status, OutboxStatus.Accepted),
-    isNull(outboxEvents.undeliveredAt),
-    lte(outboxEvents.checkDeliveryAt, now.toISOString())
-  );
-  const due = db
-    .select({ id: outboxEvents.id })
-    .from(outboxEvents)
-    .where(isDue);
-  if (due.limit(1).all().length === 0) return;
+  if (!dueCheck().get({ now: now.toISOString() })) return;
 
   const knock = connectToKnock();
   if (!knock) return;

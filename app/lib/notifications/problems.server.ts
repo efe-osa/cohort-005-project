@@ -3,6 +3,7 @@ import { db } from "~/db";
 import { outboxEvents, OutboxStatus } from "~/db/schema";
 import { raiseAlert, type Alert } from "./alerts.server";
 import { isEmail } from "./email.server";
+import { prepareOnce } from "./prepared.server";
 import { trackOutages } from "./outages.server";
 
 // Decides when the developer needs to hear about the outbox. What it writes
@@ -13,10 +14,9 @@ const DAY_MS = 24 * HOUR_MS;
 
 type OutboxEvent = typeof outboxEvents.$inferSelect;
 
-/** Call it after a run has sent what was due. */
-export function reportProblems(now: Date) {
-  // One query, because this runs every second and mostly finds nothing.
-  const events = db
+// One query, because this runs every second and mostly finds nothing.
+const eventsToReport = prepareOnce(() =>
+  db
     .select()
     .from(outboxEvents)
     .where(
@@ -38,7 +38,12 @@ export function reportProblems(now: Date) {
       )
     )
     .orderBy(asc(outboxEvents.occurredAt))
-    .all();
+    .prepare()
+);
+
+/** Call it after a run has sent what was due. */
+export function reportProblems(now: Date) {
+  const events = eventsToReport().all();
   const withStatus = (status: OutboxStatus) =>
     events.filter((event) => event.status === status);
 

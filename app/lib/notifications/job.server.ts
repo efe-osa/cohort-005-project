@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, users } from "~/db/schema";
 import { sendAlerts } from "./alerts.server";
@@ -20,6 +20,7 @@ import {
   describeKnockError,
   rejectionBy,
 } from "./knock.server";
+import { prepareOnce } from "./prepared.server";
 import { reportProblems } from "./problems.server";
 import { savePushes, sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
@@ -49,19 +50,23 @@ export async function runJob({ now }: { now: Date }) {
   deleteOldEvents(now);
 }
 
-async function sendDueEvents(now: Date) {
-  const due = db
+const dueEvents = prepareOnce(() =>
+  db
     .select()
     .from(outboxEvents)
     .where(
       and(
         eq(outboxEvents.status, OutboxStatus.Pending),
-        lte(outboxEvents.nextTryAt, now.toISOString())
+        lte(outboxEvents.nextTryAt, sql.placeholder("now"))
       )
     )
     .orderBy(asc(outboxEvents.nextTryAt))
     .limit(EVENTS_PER_RUN)
-    .all();
+    .prepare()
+);
+
+async function sendDueEvents(now: Date) {
+  const due = dueEvents().all({ now: now.toISOString() });
 
   await Promise.all(
     due.map((event) =>
@@ -171,24 +176,31 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
 
 const DAY_MS = 24 * 60 * 60_000;
 
-function deleteOldEvents(now: Date) {
-  const daysAgo = (days: number) =>
-    new Date(now.getTime() - days * DAY_MS).toISOString();
-
-  db.delete(outboxEvents)
+const oldEventsDeletion = prepareOnce(() =>
+  db
+    .delete(outboxEvents)
     .where(
       or(
         and(
           eq(outboxEvents.status, OutboxStatus.Accepted),
-          lt(outboxEvents.acceptedAt, daysAgo(30))
+          lt(outboxEvents.acceptedAt, sql.placeholder("acceptedBefore"))
         ),
         and(
           eq(outboxEvents.status, OutboxStatus.Failed),
-          lt(outboxEvents.firstTriedAt, daysAgo(90))
+          lt(outboxEvents.firstTriedAt, sql.placeholder("triedBefore"))
         )
       )
     )
-    .run();
+    .prepare()
+);
+
+function deleteOldEvents(now: Date) {
+  const daysAgo = (days: number) =>
+    new Date(now.getTime() - days * DAY_MS).toISOString();
+  oldEventsDeletion().run({
+    acceptedBefore: daysAgo(30),
+    triedBefore: daysAgo(90),
+  });
 }
 
 /** The event's recipients, without any who have lost the role it was for. */

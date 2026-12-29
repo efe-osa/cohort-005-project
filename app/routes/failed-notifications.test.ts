@@ -131,7 +131,15 @@ describe("retrying", () => {
     await replyTo(addLearner("Ada").id);
     knock.state = "down";
     const triedAt: number[] = [];
-    for (let time = start + 1_000; time < start + 2 * HOUR; time += 5_000) {
+    // Every second while the gaps still grow, as the server does. Fewer after
+    // that, to keep the test quick.
+    const step = (time: number) =>
+      time <= start + 40 * MINUTE ? 1_000 : 5_000;
+    for (
+      let time = start + 1_000;
+      time < start + 2 * HOUR;
+      time += step(time)
+    ) {
       errors.mockClear();
       await runJob({ now: new Date(time) });
       if (errors.mock.calls.length > 0) triedAt.push(time);
