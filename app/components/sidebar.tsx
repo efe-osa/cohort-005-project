@@ -1,5 +1,5 @@
 import { NavLink, Form } from "react-router";
-import { useState, useEffect } from "react";
+import { useSyncExternalStore } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
@@ -37,7 +37,8 @@ interface RecentCourse {
   progress: number;
 }
 
-interface SidebarProps {
+export interface SidebarProps {
+  className?: string;
   currentUser: CurrentUser | null;
   recentCourses?: RecentCourse[];
   isTeamAdmin?: boolean;
@@ -50,7 +51,7 @@ interface NavItem {
   roles: UserRole[] | "all";
 }
 
-const navItems: NavItem[] = [
+export const navItems: NavItem[] = [
   {
     label: "Browse Courses",
     to: "/courses",
@@ -107,27 +108,38 @@ const navItems: NavItem[] = [
   },
 ];
 
-function isVisible(item: NavItem, role: UserRole | null): boolean {
+export function isVisible(item: NavItem, role: UserRole | null): boolean {
   if (item.roles === "all") return true;
   if (!role) return false;
   return item.roles.includes(role);
 }
 
+// Read from the page rather than kept in state, because the desktop sidebar and
+// the phone menu are separate copies and must agree on the current theme.
+function subscribeToTheme(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  return () => observer.disconnect();
+}
+
+function isDarkNow() {
+  return document.documentElement.classList.contains("dark");
+}
+
 export function Sidebar({
+  className,
   currentUser,
   recentCourses = [],
   isTeamAdmin = false,
 }: SidebarProps) {
   const currentUserRole = currentUser?.role ?? null;
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    setIsDark(document.documentElement.classList.contains("dark"));
-  }, []);
+  const isDark = useSyncExternalStore(subscribeToTheme, isDarkNow, () => false);
 
   function toggleDarkMode() {
     const next = !isDark;
-    setIsDark(next);
     document.documentElement.classList.toggle("dark", next);
     try {
       localStorage.setItem("cadence-theme", next ? "dark" : "light");
@@ -135,7 +147,12 @@ export function Sidebar({
   }
 
   return (
-    <aside className="flex h-screen w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <aside
+      className={cn(
+        "flex h-screen w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+        className
+      )}
+    >
       <div className="flex h-14 items-center border-b border-sidebar-border px-4">
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence

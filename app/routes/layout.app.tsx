@@ -1,5 +1,6 @@
 import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
+import { IconStrip } from "~/components/icon-strip";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
@@ -215,8 +216,15 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   } = loaderData;
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-dvh overflow-hidden md:h-screen">
+      <IconStrip
+        className="md:hidden"
+        currentUser={currentUser}
+        recentCourses={recentCourses}
+        isTeamAdmin={userIsTeamAdmin}
+      />
       <Sidebar
+        className="hidden md:flex"
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
