@@ -329,7 +329,7 @@ function DecisionDialog({
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
     toast.success(
-      `${request.buyerName}'s request was ${isApproval ? "approved" : "declined"}. We have emailed them.`
+      `${request.buyerName}'s request was ${isApproval ? "approved" : "declined"}. They'll see the decision in their Notifications.`
     );
     onClose();
   }, [fetcher.state, fetcher.data, request.buyerName, isApproval, onClose]);
@@ -374,8 +374,8 @@ function DecisionDialog({
                 onChange={(event) => setDeclineReason(event.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                {request.buyerName} will see this in their email. They keep what
-                they bought.
+                {request.buyerName} will see this with the decision. They keep
+                what they bought.
               </p>
             </div>
           )}

@@ -27,8 +27,8 @@ export function NotificationSettings({ className }: { className?: string }) {
         <BrowserPush />
         <PushTypes />
         <p className="text-xs text-muted-foreground">
-          Everything still appears under the bell when push is off. Emails about
-          your refund requests are always sent.
+          Everything still appears under the bell when push is off. Turning it off
+          doesn&apos;t stop emails about your refund requests.
         </p>
       </CardContent>
     </Card>
