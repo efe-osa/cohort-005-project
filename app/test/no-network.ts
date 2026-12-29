@@ -1,5 +1,5 @@
 import net from "node:net";
-import { afterEach, vi } from "vitest";
+import { afterEach } from "vitest";
 
 // Runs before every test file. Tests use fakes, so a connection to anywhere but
 // this computer is a mistake: it is refused, and the test fails even if the
@@ -49,8 +49,6 @@ for (const name of Object.keys(process.env)) {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
   const hosts = takeRefusedConnections();
   if (hosts.length > 0) {
     throw new Error(`This test tried to connect to ${hosts.join(", ")}.`);

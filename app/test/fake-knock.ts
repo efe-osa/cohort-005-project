@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 import { z } from "zod";
 
 // Stands in for Knock at the network, so the real SDK runs against it. It copies
@@ -31,9 +31,15 @@ type Trigger = {
   data: Record<string, unknown>;
 };
 
+// Importing this file is enough to have everything put back.
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
 /**
  * Replaces `fetch` with a fake Knock, and sets the keys Cadence needs to use
- * it. Call it in `beforeEach`. Everything is put back after each test.
+ * it. Call it in `beforeEach`.
  */
 export function useFakeKnock() {
   const messages: Message[] = [];
