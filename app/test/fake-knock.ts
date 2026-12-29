@@ -1,0 +1,213 @@
+import { afterEach, vi } from "vitest";
+import { z } from "zod";
+
+// Stands in for Knock at the network, so the real SDK runs against it. It copies
+// what Knock was seen or is documented to do, including the parts that hurt:
+// see "Knock" in the Notifications spec (#29).
+
+const ORIGIN = "https://api.eu.knock.app";
+const API_KEY = "sk_test_fake";
+const FEED_CHANNEL_ID = "11111111-2222-3333-4444-555555555555";
+
+const triggerSchema = z.object({
+  recipients: z.array(z.union([z.string(), z.record(z.unknown())])),
+  data: z.record(z.unknown()).optional(),
+});
+const batchSchema = z.object({ message_ids: z.array(z.string()) });
+
+type Message = {
+  id: string;
+  recipient: string;
+  workflow: string;
+  data: Record<string, unknown>;
+  insertedAt: string;
+  seenAt: string | null;
+};
+
+type Trigger = {
+  workflow: string;
+  idempotencyKey: string | null;
+  recipients: unknown[];
+  data: Record<string, unknown>;
+};
+
+// Importing this file is enough to have everything put back.
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+/**
+ * Replaces `fetch` with a fake Knock, and sets the keys Cadence needs to use
+ * it. Call it in `beforeEach`.
+ */
+export function useFakeKnock() {
+  const messages: Message[] = [];
+  const people = new Set<string>();
+  const accepted = new Map<string, { body: string; response: unknown }>();
+
+  const knock = {
+    /**
+     * `down` answers 503, and `silent` never answers. `accepts-then-breaks` does
+     * what it was asked, but the answer never arrives.
+     */
+    state: "up" as "up" | "down" | "silent" | "accepts-then-breaks",
+    /** Every trigger received while it was up, repeats included. */
+    triggers: [] as Trigger[],
+    /** The body of every request received, as it was sent. */
+    sent: [] as string[],
+  };
+
+  function trigger(workflow: string, body: string, key: string | null) {
+    const { recipients, data = {} } = triggerSchema.parse(JSON.parse(body));
+    knock.triggers.push({ workflow, idempotencyKey: key, recipients, data });
+
+    const earlier = key === null ? undefined : accepted.get(key);
+    if (earlier) {
+      return earlier.body === body
+        ? json(earlier.response, 200, { "idempotent-replayed": "true" })
+        : failure(400, "idempotency_key_reused");
+    }
+
+    const ids: string[] = [];
+    for (const recipient of recipients) {
+      if (typeof recipient === "string") {
+        // Someone Knock has never seen is dropped without an error.
+        if (people.has(recipient)) ids.push(recipient);
+      } else if (typeof recipient.id === "string") {
+        ids.push(recipient.id);
+      } else {
+        return failure(422, "invalid_params");
+      }
+    }
+
+    for (const id of ids) {
+      people.add(id);
+      messages.unshift({
+        id: `message_${messages.length + 1}`,
+        recipient: id,
+        workflow,
+        data,
+        insertedAt: new Date().toISOString(),
+        seenAt: null,
+      });
+    }
+    const response = { workflow_run_id: crypto.randomUUID() };
+    if (key !== null) accepted.set(key, { body, response });
+    return json(response);
+  }
+
+  function feed(recipient: string, search: URLSearchParams) {
+    const wanted = z
+      .record(z.unknown())
+      .parse(JSON.parse(search.get("trigger_data") ?? "{}"));
+    const matching = messages.filter(
+      (message) =>
+        message.recipient === recipient &&
+        Object.entries(wanted).every(([k, v]) => message.data[k] === v)
+    );
+    const size = Number(search.get("page_size") ?? 50);
+    const after = search.get("after");
+    const start = after
+      ? matching.findIndex((message) => message.id === after) + 1
+      : 0;
+    const page = matching.slice(start, start + size);
+    return json({
+      entries: page.map((message) => ({
+        __typename: "FeedItem",
+        id: message.id,
+        activities: [],
+        actors: [],
+        blocks: [],
+        data: message.data,
+        inserted_at: message.insertedAt,
+        seen_at: message.seenAt,
+        source: { __typename: "Workflow", key: message.workflow },
+        tenant: null,
+      })),
+      meta: {
+        total_count: matching.length,
+        unread_count: matching.length,
+        unseen_count: matching.filter(({ seenAt }) => seenAt === null).length,
+      },
+      page_info: {
+        after: start + size < matching.length ? page.at(-1)?.id : null,
+        before: null,
+        page_size: size,
+      },
+    });
+  }
+
+  function markSeen(body: string) {
+    const { message_ids } = batchSchema.parse(JSON.parse(body));
+    const marked = messages.filter(({ id }) => message_ids.includes(id));
+    for (const message of marked) message.seenAt ??= new Date().toISOString();
+    return json(marked.map(({ id }) => ({ __typename: "Message", id })));
+  }
+
+  const realFetch = globalThis.fetch;
+
+  async function answer(input: RequestInfo | URL, init?: RequestInit) {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    // Anywhere else, including Knock's US address, is a real service.
+    if (url.origin !== ORIGIN) return realFetch(input, init);
+
+    if (knock.state === "silent") return neverAnswer(init?.signal);
+    if (knock.state === "down") return failure(503, "service_unavailable");
+    if (request.headers.get("Authorization") !== `Bearer ${API_KEY}`) {
+      return failure(401, "api_key_invalid");
+    }
+
+    const body = await request.text();
+    if (body) knock.sent.push(body);
+
+    const triggered = /^\/v1\/workflows\/([^/]+)\/trigger$/.exec(url.pathname);
+    if (request.method === "POST" && triggered) {
+      return trigger(
+        triggered[1],
+        body,
+        request.headers.get("Idempotency-Key")
+      );
+    }
+    const read = /^\/v1\/users\/([^/]+)\/feeds\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && read && read[2] === FEED_CHANNEL_ID) {
+      return feed(read[1], url.searchParams);
+    }
+    if (
+      request.method === "POST" &&
+      url.pathname === "/v1/messages/batch/seen"
+    ) {
+      return markSeen(body);
+    }
+    return failure(404, "resource_missing");
+  }
+
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (knock.state !== "accepts-then-breaks") return response;
+      throw new TypeError("fetch failed");
+    }
+  );
+
+  vi.stubEnv("KNOCK_API_KEY", API_KEY);
+  vi.stubEnv("KNOCK_FEED_CHANNEL_ID", FEED_CHANNEL_ID);
+
+  return knock;
+}
+
+function json(body: unknown, status = 200, headers?: Record<string, string>) {
+  return Response.json(body, { status, headers });
+}
+
+function failure(status: number, code: string) {
+  return json({ code, message: code, status, type: "fake" }, status);
+}
+
+function neverAnswer(signal: AbortSignal | null | undefined) {
+  return new Promise<Response>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+}

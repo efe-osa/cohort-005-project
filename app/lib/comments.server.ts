@@ -1,6 +1,15 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
-import { comments, courses, lessons, modules } from "~/db/schema";
+import {
+  comments,
+  courses,
+  lessons,
+  modules,
+  NotificationType,
+} from "~/db/schema";
+import { canOpenCourse } from "~/lib/access.server";
+import { knockIdOf } from "~/lib/users.server";
+import { saveEvent, type Transaction } from "~/lib/notifications/outbox.server";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
 
 export function getCourseForLesson(lessonId: number) {
@@ -50,29 +59,53 @@ export function createComment(
 
   return db.transaction(
     (tx) => {
-      if (!getCourseForLesson(lessonId)) {
+      const course = getCourseForLesson(lessonId);
+      if (!course) {
         throw new Error("Lesson not found");
       }
 
-      if (parentId !== null) {
-        const parent = getCommentById(parentId);
-        if (!parent) {
-          throw new Error("Parent comment not found");
-        }
-        if (parent.lessonId !== lessonId) {
-          throw new Error("Parent comment belongs to a different lesson");
-        }
-        if (parent.parentId !== null) {
-          throw new Error("Replies can only be one level deep");
-        }
+      const parent = parentId === null ? null : getCommentById(parentId);
+      if (parent === undefined) {
+        throw new Error("Parent comment not found");
+      }
+      if (parent && parent.lessonId !== lessonId) {
+        throw new Error("Parent comment belongs to a different lesson");
+      }
+      if (parent && parent.parentId !== null) {
+        throw new Error("Replies can only be one level deep");
       }
 
-      return tx
+      const comment = tx
         .insert(comments)
         .values({ userId, lessonId, parentId, body: trimmed })
         .returning()
         .get();
+
+      if (parent) notifyOfReply(tx, comment, parent.userId, course.courseId);
+
+      return comment;
     },
     { behavior: "immediate" }
   );
+}
+
+/** Tells whoever started the Discussion, if they can still open the course. */
+function notifyOfReply(
+  tx: Transaction,
+  reply: typeof comments.$inferSelect,
+  starterId: number,
+  courseId: number
+) {
+  if (!canOpenCourse(starterId, courseId)) return;
+
+  saveEvent(tx, NotificationType.NewReply, {
+    references: {
+      replier_id: knockIdOf(reply.userId),
+      comment_id: reply.id,
+      lesson_id: reply.lessonId,
+    },
+    recipients: [starterId],
+    causedBy: reply.userId,
+    occurredAt: reply.createdAt,
+  });
 }

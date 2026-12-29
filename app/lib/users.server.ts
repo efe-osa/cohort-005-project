@@ -15,3 +15,14 @@ export function updateUserRole(userId: number, role: UserRole) {
     { behavior: "immediate" }
   );
 }
+
+/** The random id that stands for someone at Knock. */
+export function knockIdOf(userId: number) {
+  const user = db
+    .select({ knockId: users.knockId })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+  if (!user) throw new Error(`No user ${userId}`);
+  return user.knockId;
+}
