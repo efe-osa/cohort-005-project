@@ -7,6 +7,7 @@ import {
   lessons,
   modules,
   NotificationType,
+  PushType,
   purchases,
   refundRequests,
   UserRole,
@@ -39,18 +40,37 @@ function define<
   recipientRole?: UserRole;
   /** Left out for a type that is only shown in the feed. */
   push?: {
+    /** The switch in Settings that turns it off. */
+    type: PushType;
     /** How long after it happened it's still worth pushing. */
     keepForDays: number;
+    /**
+     * Left out if it says the same as the feed. Anyone near the screen can read
+     * a push, so it never has an amount, an outcome or a reason.
+     */
+    text?(references: References): NotificationText;
   };
   /** Must cope with anything it looks up being gone. */
   describe(references: References): Description;
 }) {
+  const { push } = definition;
+
+  /** The same, for data that has been to Knock and back. */
+  function describe(payload: unknown): Description {
+    const parsed = definition.references.safeParse(payload);
+    return parsed.success ? definition.describe(parsed.data) : UNREADABLE;
+  }
+
   return {
     ...definition,
-    /** The same, for data that has been to Knock and back. */
-    describe(payload: unknown): Description {
-      const parsed = definition.references.safeParse(payload);
-      return parsed.success ? definition.describe(parsed.data) : UNREADABLE;
+    describe,
+    push: push && {
+      ...push,
+      text(payload: unknown): NotificationText {
+        if (!push.text) return describe(payload).text;
+        const parsed = definition.references.safeParse(payload);
+        return parsed.success ? push.text(parsed.data) : UNREADABLE.text;
+      },
     },
   };
 }
@@ -58,6 +78,17 @@ function define<
 const UNREADABLE: Description = {
   text: ["Something happened in Cadence"],
   link: "/courses",
+};
+
+// The same for both, so that a push doesn't say which it was.
+const refundDecisionPush = {
+  type: PushType.RefundDecisions,
+  keepForDays: 7,
+  text: ({ refund_request_id }: { refund_request_id: number }) =>
+    withCourseOf(
+      refund_request_id,
+      "There's a decision on your refund request"
+    ),
 };
 
 export const definitions = {
@@ -69,7 +100,7 @@ export const definitions = {
       lesson_id: z.number(),
     }),
     button: "Reply",
-    push: { keepForDays: 3 },
+    push: { type: PushType.Replies, keepForDays: 3 },
     describe({ replier_id, comment_id, lesson_id }) {
       const who = { strong: nameOf(replier_id) };
       const lesson = findLesson(lesson_id);
@@ -95,6 +126,7 @@ export const definitions = {
       lesson_id: z.number(),
     }),
     button: "Reply",
+    push: { type: PushType.NewDiscussions, keepForDays: 3 },
     describe({ starter_id, comment_id, lesson_id }) {
       const who = { strong: nameOf(starter_id) };
       const lesson = findLesson(lesson_id);
@@ -125,6 +157,7 @@ export const definitions = {
       to: z.nativeEnum(CourseStatus),
     }),
     button: null,
+    push: { type: PushType.CourseStatusChanges, keepForDays: 7 },
     describe({ course_id, from, to }) {
       const title = findCourseTitle(course_id);
       return {
@@ -182,6 +215,12 @@ export const definitions = {
     }),
     button: "Review request",
     recipientRole: UserRole.Admin,
+    push: {
+      type: PushType.NewRefundRequests,
+      keepForDays: 3,
+      text: ({ refund_request_id }) =>
+        withCourseOf(refund_request_id, "New refund request"),
+    },
     describe({ buyer_id, refund_request_id }) {
       const who = { strong: nameOf(buyer_id) };
       const request = findRefundRequest(refund_request_id);
@@ -202,6 +241,7 @@ export const definitions = {
     area: "Purchases",
     references: z.object({ refund_request_id: z.number() }),
     button: "View refund",
+    push: refundDecisionPush,
     describe({ refund_request_id }) {
       const link = refundRequestLink(refund_request_id);
       const request = findRefundRequest(refund_request_id);
@@ -223,6 +263,7 @@ export const definitions = {
     area: "Purchases",
     references: z.object({ refund_request_id: z.number() }),
     button: "Read full reason",
+    push: refundDecisionPush,
     describe({ refund_request_id }) {
       const link = refundRequestLink(refund_request_id);
       const request = findRefundRequest(refund_request_id);
@@ -259,6 +300,12 @@ const STATUS_NAMES: Record<CourseStatus, string> = {
 export type ReferencesOf<Type extends NotificationType> = z.infer<
   (typeof definitions)[Type]["references"]
 >;
+
+/** Adds the course a Refund Request is about, if the request is still there. */
+function withCourseOf(requestId: number, text: string): NotificationText {
+  const request = findRefundRequest(requestId);
+  return request ? [`${text} for `, { strong: request.courseTitle }] : [text];
+}
 
 /** An amount as it reads in a sentence: "$49", or "$49.50". */
 function formatAmount(cents: number) {
