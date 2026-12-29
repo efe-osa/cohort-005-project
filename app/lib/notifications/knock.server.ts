@@ -61,6 +61,27 @@ export function connectToKnock() {
       return items.length > 0;
     },
 
+    /**
+     * The event ids of the messages a workflow sent that never arrived, newest
+     * first. Goes back 30 days, and includes those of anyone else who uses the
+     * same environment.
+     */
+    async *undelivered(workflow: string) {
+      const messages = client.messages.list(
+        {
+          source: workflow,
+          // Knock has stopped trying. "delivery_attempted" may still get there.
+          status: ["undelivered", "bounced"],
+          page_size: 50,
+        },
+        // Covers every page.
+        { signal: AbortSignal.timeout(10_000) }
+      );
+      for await (const { data } of messages) {
+        if (typeof data?.event_id === "string") yield data.event_id;
+      }
+    },
+
     /** One page of someone's feed, newest first. */
     async readFeed(
       knockId: string,
@@ -119,6 +140,25 @@ const feedSchema = z.object({
   meta: z.object({ unseen_count: z.number() }),
   page_info: z.object({ after: z.string().nullable() }),
 });
+
+/**
+ * Why Knock refused an event outright, or null if it only failed to take it.
+ * Trying again won't help until someone changes something. Events refused for
+ * the same reason get the same answer.
+ */
+export function rejectionBy(error: unknown, workflow: string) {
+  if (!(error instanceof Knock.APIError) || error.status === undefined) {
+    return null;
+  }
+  const { status } = error;
+  // These ask us to try again: a timeout, a clash and a rate limit.
+  if (status < 400 || status >= 500 || [408, 409, 429].includes(status)) {
+    return null;
+  }
+  // Our key was refused, so it isn't about this workflow.
+  const what = status === 401 || status === 403 ? "everything" : workflow;
+  return `${what}: ${describeKnockError(error)}`;
+}
 
 /** Safe to log: Knock's messages can repeat what was sent to it. */
 export function describeKnockError(error: unknown) {

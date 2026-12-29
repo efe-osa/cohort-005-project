@@ -463,10 +463,12 @@ describe("starting the server", () => {
     "KNOCK_API_KEY",
     "KNOCK_FEED_CHANNEL_ID",
     "RESEND_API_KEY",
+    "ALERT_EMAIL_ADDRESS",
     "APP_URL",
   ])("is refused in production without %s", (name) => {
     vi.stubEnv("DEV", false);
     vi.stubEnv("RESEND_API_KEY", "re_fake");
+    vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
     vi.stubEnv("APP_URL", "https://cadence.example");
     vi.stubEnv(name, undefined);
 

@@ -1,4 +1,5 @@
 import {
+  primaryKey,
   sqliteTable,
   text,
   integer,
@@ -293,6 +294,11 @@ export const refundRequests = sqliteTable(
     decidedByUserId: integer("decided_by_user_id").references(() => users.id),
     // Set only when Declined. Goes into the Buyer's email.
     declineReason: text("decline_reason"),
+    // The emails about it that never arrived. Held-back ones aren't listed.
+    undeliveredEmails: text("undelivered_emails", { mode: "json" })
+      .notNull()
+      .$type<EmailType[]>()
+      .default([]),
   },
   (table) => [index("refund_requests_purchase_idx").on(table.purchaseId)]
 );
@@ -468,6 +474,44 @@ export const outboxEvents = sqliteTable(
     firstTriedAt: text("first_tried_at"),
     nextTryAt: text("next_try_at").notNull(),
     acceptedAt: text("accepted_at"),
+    // Why the last try failed: a status and a code, never Knock's own message.
+    lastError: text("last_error"),
+    // Set once Knock has refused the event outright, and kept until it's sent.
+    // Events refused for the same reason share it. See `alerts.server.ts`.
+    rejection: text("rejection"),
+    gaveUpAt: text("gave_up_at"),
+    // For an email Knock accepted: when to ask next whether it was delivered.
+    checkDeliveryAt: text("check_delivery_at"),
+    // When Knock said that the email wasn't delivered.
+    undeliveredAt: text("undelivered_at"),
+    // When the developer was told that it gave up or wasn't delivered.
+    reportedAt: text("reported_at"),
   },
   (table) => [index("outbox_events_due_idx").on(table.status, table.nextTryAt)]
 );
+
+// What the developer has already been told is broken, so that they're told once.
+// See `outages.server.ts`.
+export const outages = sqliteTable(
+  "outages",
+  {
+    // What stops working together, such as "knock".
+    area: text("area").notNull(),
+    key: text("key").notNull(),
+    lastFailedAt: text("last_failed_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.area, table.key] })]
+);
+
+// Emails to the developer that Resend hasn't accepted yet. They hold nothing
+// personal. Deleted once sent or given up on.
+export const developerAlerts = sqliteTable("developer_alerts", {
+  // Random. Also the idempotency key at Resend.
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  subject: text("subject").notNull(),
+  text: text("text").notNull(),
+  firstTriedAt: text("first_tried_at"),
+  nextTryAt: text("next_try_at").notNull(),
+});

@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, type NotificationType } from "~/db/schema";
+import { showAsUndelivered } from "./deliveries.server";
 import { isEmail } from "./email.server";
 import {
   connectToKnock,
@@ -60,8 +61,8 @@ function list(): Result {
   if (events.length === 0) return { ok: true, output: "No failed events." };
 
   const lines = events.map(
-    ({ id, type, occurredAt, recipients }) =>
-      `${id}  ${occurredAt}  ${type}  recipients: ${recipients.length}`
+    ({ id, type, occurredAt, recipients, lastError }) =>
+      `${id}  ${occurredAt}  ${type}  recipients: ${recipients.length}  last error: ${lastError ?? "unknown"}`
   );
   return { ok: true, output: lines.join("\n") };
 }
@@ -132,7 +133,20 @@ async function resendEmail(
     };
   }
   if (knockHasIt) {
-    forget(id);
+    // Kept as one that Knock accepted, so that the job finds out whether it was
+    // delivered.
+    db.transaction((tx) => {
+      tx.update(outboxEvents)
+        .set({
+          status: OutboxStatus.Accepted,
+          acceptedAt: event.firstTriedAt,
+          checkDeliveryAt: now.toISOString(),
+          reportedAt: null,
+        })
+        .where(isFailed(id))
+        .run();
+      showAsUndelivered(event, false);
+    });
     return {
       ok: true,
       output: `Knock already has ${type} ${id}, so it wasn't sent again.`,
@@ -147,14 +161,21 @@ async function resendEmail(
     };
   }
 
-  db.update(outboxEvents)
-    .set({
-      status: OutboxStatus.Pending,
-      firstTriedAt: null,
-      nextTryAt: now.toISOString(),
-    })
-    .where(isFailed(id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(outboxEvents)
+      .set({
+        status: OutboxStatus.Pending,
+        firstTriedAt: null,
+        nextTryAt: now.toISOString(),
+        lastError: null,
+        rejection: null,
+        gaveUpAt: null,
+        reportedAt: null,
+      })
+      .where(isFailed(id))
+      .run();
+    showAsUndelivered(event, false);
+  });
   return {
     ok: true,
     output: `The server will now send ${type} ${id}, and retry it for 24 hours. If its address isn't in REFUND_EMAIL_ADDRESSES, it is only logged.`,

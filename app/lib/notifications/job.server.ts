@@ -1,14 +1,25 @@
 import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "~/db";
 import { outboxEvents, OutboxStatus, users } from "~/db/schema";
+import { sendAlerts } from "./alerts.server";
 import { definitions } from "./definitions.server";
+import {
+  checkDeliveries,
+  nextDeliveryCheck,
+  showAsUndelivered,
+} from "./deliveries.server";
 import {
   EMAIL_WORKFLOW,
   isEmail,
   logUnsentEmail,
   mayReceiveEmail,
 } from "./email.server";
-import { connectToKnock, describeKnockError } from "./knock.server";
+import {
+  connectToKnock,
+  describeKnockError,
+  rejectionBy,
+} from "./knock.server";
+import { reportProblems } from "./problems.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
 // Sent side by side, so that an event Knock is slow to answer can't hold up the
@@ -17,10 +28,18 @@ import { givesUpAt, nextTryAfter } from "./retries.server";
 const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends the events that are due. Tests call this
- * themselves, with their own clock.
+ * One run of the background job: sends the events that are due, and tells the
+ * developer about any that keep failing. Tests call this themselves, with their
+ * own clock.
  */
 export async function runJob({ now }: { now: Date }) {
+  await Promise.all([sendDueEvents(now), checkDeliveries(now)]);
+  reportProblems(now);
+  await sendAlerts(now);
+  deleteOldEvents(now);
+}
+
+async function sendDueEvents(now: Date) {
   const due = db
     .select()
     .from(outboxEvents)
@@ -43,8 +62,6 @@ export async function runJob({ now }: { now: Date }) {
       })
     )
   );
-
-  deleteOldEvents(now);
 }
 
 async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
@@ -82,7 +99,10 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
 
   const firstTriedAt = event.firstTriedAt ?? now.toISOString();
   if (now >= givesUpAt(firstTriedAt)) {
-    update({ status: OutboxStatus.Failed });
+    db.transaction(() => {
+      update({ status: OutboxStatus.Failed, gaveUpAt: now.toISOString() });
+      showAsUndelivered(event, true);
+    });
     console.error(
       `[notifications] Gave up on ${event.type} ${event.id}. See "Failed events" in README.md`
     );
@@ -104,19 +124,27 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     nextTryAt: nextTryAfter(firstTriedAt, now).toISOString(),
   });
 
+  const workflow = isEmail(event.type) ? EMAIL_WORKFLOW : event.type;
   try {
-    await knock.send({
-      ...event,
-      recipients,
-      workflow: isEmail(event.type) ? EMAIL_WORKFLOW : event.type,
-    });
+    await knock.send({ ...event, recipients, workflow });
   } catch (error) {
+    const lastError = describeKnockError(error);
+    // A refusal is kept if a later try fails some other way, because the event
+    // will most likely be refused again.
+    const rejection = rejectionBy(error, workflow) ?? event.rejection;
+    update({ lastError, rejection });
     console.error(
-      `[notifications] Knock didn't accept ${event.type} ${event.id}: ${describeKnockError(error)}`
+      `[notifications] Knock didn't accept ${event.type} ${event.id}: ${lastError}`
     );
     return;
   }
-  update({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() });
+  update({
+    status: OutboxStatus.Accepted,
+    acceptedAt: now.toISOString(),
+    lastError: null,
+    rejection: null,
+    ...(isEmail(event.type) && { checkDeliveryAt: nextDeliveryCheck(now) }),
+  });
 }
 
 const DAY_MS = 24 * 60 * 60_000;
