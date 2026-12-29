@@ -465,12 +465,14 @@ describe("starting the server", () => {
     "VAPID_PUBLIC_KEY",
     "VAPID_PRIVATE_KEY",
     "RESEND_API_KEY",
+    "ALERT_EMAIL_ADDRESS",
     "APP_URL",
   ])("is refused in production without %s", (name) => {
     vi.stubEnv("DEV", false);
     vi.stubEnv("VAPID_PUBLIC_KEY", "public");
     vi.stubEnv("VAPID_PRIVATE_KEY", "private");
     vi.stubEnv("RESEND_API_KEY", "re_fake");
+    vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
     vi.stubEnv("APP_URL", "https://cadence.example");
     vi.stubEnv(name, undefined);
 

@@ -195,6 +195,21 @@ function Reason({ children }: { children: string }) {
   );
 }
 
+/** Shown while an email about the request hasn't reached the Buyer. */
+function UndeliveredEmail({
+  emails,
+}: {
+  emails: RefundRequest["undeliveredEmails"];
+}) {
+  if (emails.length === 0) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-amber-700 dark:text-amber-400">
+      <AlertTriangle className="size-3.5" aria-hidden />
+      Email not delivered
+    </span>
+  );
+}
+
 function OpenRequestCard({
   request,
   limits,
@@ -218,6 +233,7 @@ function OpenRequestCard({
             <p className="text-sm text-muted-foreground">
               {request.buyerEmail}
             </p>
+            <UndeliveredEmail emails={request.undeliveredEmails} />
           </div>
           <p
             className="text-sm text-muted-foreground"
@@ -467,7 +483,8 @@ function HistoryTable({
                 <Fragment key={request.id}>
                   <tr className="border-b last:border-0">
                     <td className="px-4 py-3 font-medium">
-                      {request.buyerName}
+                      <div>{request.buyerName}</div>
+                      <UndeliveredEmail emails={request.undeliveredEmails} />
                     </td>
                     <td className="px-4 py-3">{request.courseTitle}</td>
                     <td className="px-4 py-3">

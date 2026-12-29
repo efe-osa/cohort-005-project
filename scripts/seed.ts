@@ -65,6 +65,8 @@ async function seed() {
 
   // Drop and recreate tables for a clean seed
   sqlite.exec(`
+    DROP TABLE IF EXISTS developer_alerts;
+    DROP TABLE IF EXISTS outages;
     DROP TABLE IF EXISTS push_sends;
     DROP TABLE IF EXISTS push_subscriptions;
     DROP TABLE IF EXISTS outbox_events;
