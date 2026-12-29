@@ -47,7 +47,14 @@ export function connectToKnock() {
     /** One page of someone's feed, newest first. */
     async readFeed(
       knockId: string,
-      query: { limit: number; eventId?: string; timeoutMs: number }
+      query: {
+        limit: number;
+        after?: string;
+        unseenOnly?: boolean;
+        /** What was sent with the event. Knock compares top-level values only. */
+        having?: Record<string, string>;
+        signal: AbortSignal;
+      }
     ) {
       const response = await client.users.feeds
         .listItems(
@@ -55,11 +62,13 @@ export function connectToKnock() {
           feedChannelId,
           {
             page_size: query.limit,
-            ...(query.eventId !== undefined && {
-              trigger_data: JSON.stringify({ event_id: query.eventId }),
+            ...(query.after !== undefined && { after: query.after }),
+            ...(query.unseenOnly && { status: "unseen" }),
+            ...(query.having && {
+              trigger_data: JSON.stringify(query.having),
             }),
           },
-          { signal: AbortSignal.timeout(query.timeoutMs) }
+          { signal: query.signal }
         )
         // The SDK's page leaves out `meta`, which has the count.
         .asResponse();
@@ -68,7 +77,8 @@ export function connectToKnock() {
 
     /**
      * Knock marks anyone's, so only pass ids that came from the person's own
-     * feed. The batch call has a far higher rate limit than the single one.
+     * feed, 50 at most. The batch call has a far higher rate limit than the
+     * single one.
      */
     async markSeen(messageIds: string[]) {
       await client.messages.batch.markAsSeen(
@@ -90,6 +100,7 @@ const feedSchema = z.object({
     })
   ),
   meta: z.object({ unseen_count: z.number() }),
+  page_info: z.object({ after: z.string().nullable() }),
 });
 
 /** Safe to log: Knock's messages can repeat what was sent to it. */

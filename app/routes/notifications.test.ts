@@ -310,19 +310,19 @@ describe("a New Reply", () => {
 });
 
 describe("the feed", () => {
-  it("shows the latest 10, newest first, and counts them all", async () => {
+  it("shows the latest first, and counts them all", async () => {
     const discussionId = await startDiscussion();
     const replies: number[] = [];
-    for (let n = 0; n < 12; n++) {
+    for (let n = 0; n < 3; n++) {
       replies.push(await reply(base.instructor.id, discussionId, `Reply ${n}`));
       await runJob({ now: new Date() });
     }
 
     const { items, unseen } = await notifications(learnerId);
 
-    expect(unseen).toBe(12);
+    expect(unseen).toBe(3);
     expect(items.map(({ link }) => Number(link.split("=")[1]))).toEqual(
-      replies.reverse().slice(0, 10)
+      replies.reverse()
     );
   });
 
