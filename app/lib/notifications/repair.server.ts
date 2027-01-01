@@ -67,8 +67,8 @@ async function resend(
     for (const recipient of recipients) {
       const { entries } = await knock.readFeed(recipient, {
         limit: 1,
-        eventId: id,
-        timeoutMs: 10_000,
+        having: { event_id: id },
+        signal: AbortSignal.timeout(10_000),
       });
       if (entries.length > 0) {
         forget(id);

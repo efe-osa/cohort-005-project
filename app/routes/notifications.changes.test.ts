@@ -492,3 +492,42 @@ describe("Role changed", () => {
     expect(await roleOf(base.user.id)).toBe("student");
   });
 });
+
+describe("someone with several roles", () => {
+  it("finds each Notification in its tab, and Role changed only under All", async () => {
+    // An instructor who is also a Team Admin, and whose role comes and goes.
+    await buySeats(2, base.instructor.id);
+    const [code] = await seatCodes(base.instructor.id);
+    await claimSeat(code, base.user.id);
+    await manageCourseStatus(adminId, "archived");
+    await changeRole(adminId, base.instructor.id, "student");
+    await runJob({ now: new Date() });
+
+    const read = async (tab: string) => {
+      const feed = await feedRoute.loader(
+        await routeArgs({
+          pattern: "/api/notifications",
+          params: {},
+          userId: base.instructor.id,
+          search: `?tab=${tab}`,
+        })
+      );
+      if (feed.status !== "ready") throw new Error(feed.status);
+      return { tabs: feed.tabs, types: feed.items.map(({ type }) => type) };
+    };
+
+    const all = await read("All");
+    expect([...all.types].sort()).toEqual([
+      "course-status-changed",
+      "role-changed",
+      "seat-claimed",
+    ]);
+    expect(all.tabs).toEqual([
+      { tab: "All", unseen: 3 },
+      { tab: "Teaching", unseen: 1 },
+      { tab: "Team", unseen: 1 },
+    ]);
+    expect((await read("Teaching")).types).toEqual(["course-status-changed"]);
+    expect((await read("Team")).types).toEqual(["seat-claimed"]);
+  });
+});
