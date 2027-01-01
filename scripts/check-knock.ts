@@ -42,6 +42,7 @@ try {
       id: uniqueId(),
       workflow,
       recipients: [recipient],
+      emailAddress: null,
       payload: { area: "Learning", occurred_at: new Date().toISOString() },
     };
     await knock.send(event);

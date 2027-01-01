@@ -1,3 +1,4 @@
+import { missingEmailSettings } from "./email.server";
 import { startJob } from "./job.server";
 import { missingKnockSettings } from "./knock.server";
 
@@ -7,6 +8,8 @@ import { missingKnockSettings } from "./knock.server";
  */
 export function startNotifications() {
   const missing = missingKnockSettings();
+  // Development sends email through Knock alone, and links to itself.
+  if (!import.meta.env.DEV) missing.push(...missingEmailSettings());
   if (missing.length > 0) {
     const message = `Notifications aren't set up. Missing: ${missing.join(", ")}`;
     if (!import.meta.env.DEV) throw new Error(message);

@@ -1,0 +1,66 @@
+import type { outboxEvents } from "~/db/schema";
+import { EmailType } from "~/db/schema";
+
+// The refund emails: who may get one, and what is logged about the rest. Their
+// text is written in `refunds.server.ts` and saved in the outbox.
+
+/** The one workflow at Knock that sends every refund email. */
+export const EMAIL_WORKFLOW = "refund-email";
+
+/** What an email saves in the outbox, and what its workflow's template uses. */
+export type EmailContent = {
+  refund_request_id: number;
+  subject: string;
+  text: string;
+  link: string;
+};
+
+const DEVELOPMENT_URL = "http://localhost:5173";
+
+/** Cadence's own address, for links that are opened from outside it. */
+export function absoluteUrl(path: string) {
+  const site = process.env.APP_URL;
+  return new URL(path, site && URL.canParse(site) ? site : DEVELOPMENT_URL)
+    .href;
+}
+
+/** What production can't send email without. An unreadable address counts. */
+export function missingEmailSettings() {
+  const { RESEND_API_KEY, APP_URL } = process.env;
+  return [
+    ...(RESEND_API_KEY ? [] : ["RESEND_API_KEY"]),
+    ...(APP_URL && URL.canParse(APP_URL) ? [] : ["APP_URL"]),
+  ];
+}
+
+export function isEmail(type: string): type is EmailType {
+  return Object.values<string>(EmailType).includes(type);
+}
+
+/**
+ * Whether real email may go to this address. If the setting is missing it may
+ * not, and "everyone" counts only in production.
+ */
+export function mayReceiveEmail(address: string) {
+  const allowed = (process.env.REFUND_EMAIL_ADDRESSES ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase());
+  if (allowed.includes("everyone") && !import.meta.env.DEV) return true;
+  return allowed.includes(address.toLowerCase());
+}
+
+/** Logs an email that won't be sent. Only development shows what it said. */
+export function logUnsentEmail(
+  event: typeof outboxEvents.$inferSelect,
+  why: string
+) {
+  const { refund_request_id, subject, text, link } = event.payload;
+  console.log(
+    `[email] Not sent, because ${why}: ${event.type} for Refund Request ${refund_request_id}`
+  );
+  if (import.meta.env.DEV) {
+    console.log(
+      `[email] to=${event.emailAddress} subject=${subject}\n${text}\n\n${link}\n\n— The Cadence team`
+    );
+  }
+}

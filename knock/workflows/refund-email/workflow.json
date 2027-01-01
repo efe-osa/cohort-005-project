@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schemas.knock.app/cli/workflow.json",
+  "name": "Refund email",
+  "description": "All three refund emails. Cadence writes the subject and the text.",
+  "steps": [
+    {
+      "ref": "email",
+      "type": "channel",
+      "channel_type": "email",
+      "channel_key": "resend",
+      "template": {
+        "settings": { "layout_key": null },
+        "subject": "{{ data.subject }}",
+        "html_body@": "email/html_body.html",
+        "text_body@": "email/text_body.txt"
+      }
+    }
+  ],
+  "trigger_frequency": "every_trigger"
+}
