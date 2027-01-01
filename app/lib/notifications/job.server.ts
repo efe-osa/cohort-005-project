@@ -1,12 +1,17 @@
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "~/db";
-import { outboxEvents, OutboxStatus } from "~/db/schema";
+import { outboxEvents, OutboxStatus, users } from "~/db/schema";
+import { definitions } from "./definitions.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import { givesUpAt, nextTryAfter } from "./retries.server";
 
-const RETRY_AFTER_MS = 30_000;
+// Sent side by side, so that an event Knock is slow to answer can't hold up the
+// others. The rest wait for the next run, a second later, so a run is never
+// much longer than one slow answer.
+const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends every event that is due. Tests call this
+ * One run of the background job: sends the events that are due. Tests call this
  * themselves, with their own clock.
  */
 export async function runJob({ now }: { now: Date }) {
@@ -19,10 +24,21 @@ export async function runJob({ now }: { now: Date }) {
         lte(outboxEvents.nextTryAt, now.toISOString())
       )
     )
-    .orderBy(asc(outboxEvents.occurredAt))
+    .orderBy(asc(outboxEvents.nextTryAt))
+    .limit(EVENTS_PER_RUN)
     .all();
 
-  for (const event of due) await sendEvent(event, now);
+  await Promise.all(
+    due.map((event) =>
+      sendEvent(event, now).catch((error: unknown) => {
+        console.error(
+          `[notifications] Couldn't handle ${event.type} ${event.id}: ${describeKnockError(error)}`
+        );
+      })
+    )
+  );
+
+  deleteOldEvents(now);
 }
 
 async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
@@ -43,14 +59,32 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     return;
   }
 
-  // Saved before sending, so that a crash part-way counts as a try.
+  const firstTriedAt = event.firstTriedAt ?? now.toISOString();
+  if (now >= givesUpAt(firstTriedAt)) {
+    update({ status: OutboxStatus.Failed });
+    console.error(
+      `[notifications] Gave up on ${event.type} ${event.id}. See "Failed events" in README.md`
+    );
+    return;
+  }
+
+  const recipients =
+    event.firstTriedAt === null ? currentRecipients(event) : event.recipients;
+  if (recipients.length === 0) {
+    db.delete(outboxEvents).where(eq(outboxEvents.id, event.id)).run();
+    return;
+  }
+
+  // Saved before sending, so that a crash part-way counts as a try. From here
+  // the recipients are fixed: Knock refuses a repeat with different ones.
   update({
-    firstTriedAt: event.firstTriedAt ?? now.toISOString(),
-    nextTryAt: new Date(now.getTime() + RETRY_AFTER_MS).toISOString(),
+    recipients,
+    firstTriedAt,
+    nextTryAt: nextTryAfter(firstTriedAt, now).toISOString(),
   });
 
   try {
-    await knock.send({ ...event, workflow: event.type });
+    await knock.send({ ...event, recipients, workflow: event.type });
   } catch (error) {
     console.error(
       `[notifications] Knock didn't accept ${event.type} ${event.id}: ${describeKnockError(error)}`
@@ -58,6 +92,46 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     return;
   }
   update({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() });
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+function deleteOldEvents(now: Date) {
+  const daysAgo = (days: number) =>
+    new Date(now.getTime() - days * DAY_MS).toISOString();
+
+  db.delete(outboxEvents)
+    .where(
+      or(
+        and(
+          eq(outboxEvents.status, OutboxStatus.Accepted),
+          lt(outboxEvents.acceptedAt, daysAgo(30))
+        ),
+        and(
+          eq(outboxEvents.status, OutboxStatus.Failed),
+          lt(outboxEvents.firstTriedAt, daysAgo(90))
+        )
+      )
+    )
+    .run();
+}
+
+/** The event's recipients, without any who have lost the role it was for. */
+function currentRecipients(event: typeof outboxEvents.$inferSelect) {
+  const { recipientRole } = definitions[event.type];
+  if (!recipientRole) return event.recipients;
+
+  const stillInRole = db
+    .select({ knockId: users.knockId })
+    .from(users)
+    .where(
+      and(
+        inArray(users.knockId, event.recipients),
+        eq(users.role, recipientRole)
+      )
+    )
+    .all();
+  return stillInRole.map(({ knockId }) => knockId);
 }
 
 const RUN_EVERY_MS = 1_000;

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schemas.knock.app/cli/workflow.json",
+  "name": "New Refund Request",
+  "description": "Cadence builds the text it shows, so the template is never seen.",
+  "steps": [
+    {
+      "ref": "feed",
+      "type": "channel",
+      "channel_type": "in_app_feed",
+      "channel_key": "in-app",
+      "template": {
+        "action_url": "/",
+        "markdown_body@": "feed/markdown_body.md"
+      }
+    }
+  ],
+  "trigger_frequency": "every_trigger"
+}

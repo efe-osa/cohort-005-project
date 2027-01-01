@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { useFetcher, useLocation } from "react-router";
+import { useFetcher } from "react-router";
 import { toast } from "sonner";
 import { MessageSquare, Pencil, Reply, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Textarea } from "~/components/ui/textarea";
+import { useLinkedElement } from "~/components/use-linked-element";
 import { UserAvatar } from "~/components/user-avatar";
 import { cn, formatRelativeTime } from "~/lib/utils";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
@@ -31,30 +32,6 @@ export type RenderedComment = {
 
 function commentElementId(commentId: number) {
   return `comment-${commentId}`;
-}
-
-/** Scrolls to the comment a link asked for, and briefly highlights it. */
-function useLinkedComment(linkedCommentId: number | null) {
-  // Changes on every navigation, so following the same link again works too.
-  const { key } = useLocation();
-
-  useEffect(() => {
-    if (linkedCommentId === null) return;
-
-    const element = document.getElementById(commentElementId(linkedCommentId));
-    if (!element) return;
-
-    element.scrollIntoView({ block: "start" });
-    const highlight = element.animate(
-      [
-        { backgroundColor: "var(--linked-comment)" },
-        { backgroundColor: "var(--linked-comment)", offset: 0.6 },
-        { backgroundColor: "transparent" },
-      ],
-      { duration: 2500 }
-    );
-    return () => highlight.cancel();
-  }, [linkedCommentId, key]);
 }
 
 function AuthorBadge({ label }: { label: string }) {
@@ -386,7 +363,9 @@ export function CommentThread({
   canPost: boolean;
   instructorName: string;
 }) {
-  useLinkedComment(linkedCommentId);
+  useLinkedElement(
+    linkedCommentId === null ? null : commentElementId(linkedCommentId)
+  );
 
   return (
     <Card className="mb-8">

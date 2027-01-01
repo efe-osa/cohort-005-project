@@ -21,6 +21,7 @@
     "knock:push": "npx --yes @knocklabs/cli@1.8.3 workflow push --all --environment=development --commit -m \"Update from the repo\" --region=eu",
     "knock:promote": "npx --yes @knocklabs/cli@1.8.3 commit promote --to=production --region=eu",
     "knock:check": "tsx --env-file-if-exists=.env scripts/check-knock.ts",
+    "notifications": "tsx --env-file-if-exists=.env scripts/notifications.ts",
     "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l"
   },
   "dependencies": {
