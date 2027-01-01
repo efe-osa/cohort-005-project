@@ -2,6 +2,7 @@ import { NavLink, Form } from "react-router";
 import { useSyncExternalStore } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
+import { NotificationBell } from "~/components/notification-feed";
 import { UserAvatar } from "~/components/user-avatar";
 import {
   BookOpen,
@@ -157,6 +158,7 @@ export function Sidebar({
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence
         </NavLink>
+        <NotificationBell className="-mr-2 ml-auto size-9 [&_svg]:size-4" />
       </div>
 
       <nav className="flex-1 space-y-1 p-3">

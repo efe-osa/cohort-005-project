@@ -18,10 +18,14 @@
     "db:generate": "drizzle-kit generate",
     "db:seed": "tsx scripts/seed.ts",
     "db:migrate": "drizzle-kit migrate",
+    "knock:push": "npx --yes @knocklabs/cli@1.8.3 workflow push --all --environment=development --commit -m \"Update from the repo\" --region=eu",
+    "knock:promote": "npx --yes @knocklabs/cli@1.8.3 commit promote --to=production --region=eu",
+    "knock:check": "tsx --env-file-if-exists=.env scripts/check-knock.ts",
     "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^18.0.1",
+    "@knocklabs/node": "^1.46.0",
     "@monaco-editor/react": "^4.7.0",
     "@react-router/node": "8.3.0",
     "@react-router/serve": "8.3.0",
