@@ -26,11 +26,8 @@ export function absoluteUrl(path: string) {
 
 /** What production can't send email without. An unreadable address counts. */
 export function missingEmailSettings() {
-  const { RESEND_API_KEY, APP_URL } = process.env;
-  return [
-    ...(RESEND_API_KEY ? [] : ["RESEND_API_KEY"]),
-    ...(APP_URL && URL.canParse(APP_URL) ? [] : ["APP_URL"]),
-  ];
+  const { APP_URL } = process.env;
+  return APP_URL && URL.canParse(APP_URL) ? [] : ["APP_URL"];
 }
 
 export function isEmail(type: string): type is EmailType {

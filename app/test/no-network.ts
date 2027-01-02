@@ -45,7 +45,7 @@ Reflect.set(net.Socket.prototype, "connect", guardedConnect);
 
 // A developer's own keys must not reach a test.
 for (const name of Object.keys(process.env)) {
-  if (/^(KNOCK_|VAPID_|RESEND_|REFUND_EMAIL_|APP_URL$)/.test(name)) {
+  if (/^(KNOCK_|VAPID_|RESEND_|ALERT_|REFUND_EMAIL_|APP_URL$)/.test(name)) {
     delete process.env[name];
   }
 }

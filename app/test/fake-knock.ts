@@ -43,6 +43,8 @@ type Message = {
   seenAt: string | null;
   /** Whether it is still in the log of messages. */
   inLog: boolean;
+  /** How its delivery went, such as "sent" or "bounced". */
+  status: string;
 };
 
 type Trigger = {
@@ -77,6 +79,10 @@ export function useFakeKnock() {
     state: "up" as "up" | "down" | "silent" | "accepts-then-breaks" | "stalls",
     /** A person whose triggers get no answer, whatever the state. */
     silentAbout: null as string | null,
+    /** A workflow whose triggers are refused with a 422, whatever the state. */
+    refuses: null as string | null,
+    /** Answers every trigger with a 429. */
+    rateLimits: false,
     /** Breaks off every request still waiting for an answer. */
     hangUp() {
       for (const breakOff of waiting) breakOff();
@@ -114,7 +120,24 @@ export function useFakeKnock() {
         insertedAt: new Date().toISOString(),
         seenAt: null,
         inLog: true,
+        status: "sent",
       });
+    },
+    /**
+     * Sets how the delivery of every email so far went, or only of those about
+     * one Refund Request. A real bounce can come long after the email was sent.
+     */
+    setEmailStatus(
+      status: "delivered" | "delivery_attempted" | "undelivered" | "bounced",
+      refundRequestId?: number
+    ) {
+      for (const message of messages) {
+        if (message.channel !== "email") continue;
+        const about = message.data.refund_request_id;
+        if (refundRequestId !== undefined && about !== refundRequestId)
+          continue;
+        message.status = status;
+      }
     },
   };
 
@@ -140,6 +163,9 @@ export function useFakeKnock() {
   function trigger(workflow: string, body: string, key: string | null) {
     const { recipients, data = {} } = triggerSchema.parse(JSON.parse(body));
     knock.triggers.push({ workflow, idempotencyKey: key, recipients, data });
+
+    if (knock.rateLimits) return failure(429, "rate_limit_exceeded");
+    if (knock.refuses === workflow) return failure(422, "invalid_params");
 
     const earlier = key === null ? undefined : accepted.get(key);
     if (earlier) {
@@ -221,22 +247,34 @@ export function useFakeKnock() {
     const wanted = z
       .record(z.unknown())
       .parse(JSON.parse(search.get("trigger_data") ?? "{}"));
+    const statuses = search.getAll("status[]");
+    const source = search.get("source");
     const matching = messages.filter(
       (message) =>
         message.inLog &&
+        (statuses.length === 0 || statuses.includes(message.status)) &&
+        (source === null || message.workflow === source) &&
         Object.entries(wanted).every(([k, v]) => message.data[k] === v)
     );
+    const size = Number(search.get("page_size") ?? 50);
+    const after = search.get("after");
+    const start = after ? matching.findIndex(({ id }) => id === after) + 1 : 0;
+    const page = matching.slice(start, start + size);
     return json({
-      items: matching.map((message) => ({
+      items: page.map((message) => ({
         __typename: "Message",
         id: message.id,
         recipient: message.recipient,
         data: message.data,
         inserted_at: message.insertedAt,
         source: { __typename: "Workflow", key: message.workflow },
-        status: "sent",
+        status: message.status,
       })),
-      page_info: { after: null, before: null, page_size: 50 },
+      page_info: {
+        after: start + size < matching.length ? page.at(-1)?.id : null,
+        before: null,
+        page_size: size,
+      },
     });
   }
 

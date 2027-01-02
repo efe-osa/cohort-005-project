@@ -279,6 +279,7 @@ function selectRefundRequests() {
       decidedAt: refundRequests.decidedAt,
       decidedByName: reviewer.name,
       declineReason: refundRequests.declineReason,
+      undeliveredEmails: refundRequests.undeliveredEmails,
       refund: { status: refunds.status, amount: refunds.amount },
       purchaseId: purchases.id,
       purchasedAt: purchases.createdAt,
