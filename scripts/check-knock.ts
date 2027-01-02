@@ -103,6 +103,10 @@ try {
   await knock.deletePerson(recipient);
   check("deleting them again does no harm", true);
 
+  // The feed looks empty before Knock has finished deleting. An event sent in
+  // that gap brings the old Notifications back for a while.
+  await sleep(60_000);
+
   const late = uniqueId();
   await knock.send({
     id: late,
