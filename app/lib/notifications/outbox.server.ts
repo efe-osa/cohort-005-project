@@ -8,6 +8,7 @@ import {
 } from "~/db/schema";
 import { definitions, type ReferencesOf } from "./definitions.server";
 import type { EmailContent } from "./email.server";
+import { whoHasTypeOn } from "./push-types.server";
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -31,7 +32,7 @@ export function saveEvent<Type extends NotificationType>(
   }
 ) {
   const recipients = tx
-    .select({ knockId: users.knockId })
+    .select({ id: users.id, knockId: users.knockId })
     .from(users)
     .where(
       inArray(
@@ -42,7 +43,9 @@ export function saveEvent<Type extends NotificationType>(
     .all();
   if (recipients.length === 0) return;
 
-  const { area, references } = definitions[type];
+  const { area, references, push } = definitions[type];
+  // Decided now, because a switch only affects events from then on.
+  const pushTo = push && whoHasTypeOn(tx, recipients, push.type);
   tx.insert(outboxEvents)
     .values({
       type,
@@ -53,6 +56,7 @@ export function saveEvent<Type extends NotificationType>(
         occurred_at: event.occurredAt,
       },
       recipients: recipients.map(({ knockId }) => knockId),
+      pushRecipients: pushTo?.map(({ knockId }) => knockId),
       occurredAt: event.occurredAt,
       nextTryAt: event.occurredAt,
     })
