@@ -9,6 +9,7 @@ import {
   mayReceiveEmail,
 } from "./email.server";
 import { connectToKnock, describeKnockError } from "./knock.server";
+import { savePushes, sendPushes } from "./pushes.server";
 import { givesUpAt, nextTryAfter } from "./retries.server";
 
 // Sent side by side, so that an event Knock is slow to answer can't hold up the
@@ -17,8 +18,8 @@ import { givesUpAt, nextTryAfter } from "./retries.server";
 const EVENTS_PER_RUN = 50;
 
 /**
- * One run of the background job: sends the events that are due. Tests call this
- * themselves, with their own clock.
+ * One run of the background job: sends the events that are due, then the pushes
+ * of those that Knock accepted. Tests call this themselves, with their own clock.
  */
 export async function runJob({ now }: { now: Date }) {
   const due = db
@@ -43,6 +44,8 @@ export async function runJob({ now }: { now: Date }) {
       })
     )
   );
+
+  await sendPushes(now);
 
   deleteOldEvents(now);
 }
@@ -116,7 +119,17 @@ async function sendEvent(event: typeof outboxEvents.$inferSelect, now: Date) {
     );
     return;
   }
-  update({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() });
+  // Together, so that a crash can't lose the pushes of an accepted event.
+  db.transaction(
+    (tx) => {
+      tx.update(outboxEvents)
+        .set({ status: OutboxStatus.Accepted, acceptedAt: now.toISOString() })
+        .where(eq(outboxEvents.id, event.id))
+        .run();
+      savePushes(tx, { ...event, recipients });
+    },
+    { behavior: "immediate" }
+  );
 }
 
 const DAY_MS = 24 * 60 * 60_000;

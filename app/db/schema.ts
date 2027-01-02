@@ -4,6 +4,7 @@ import {
   integer,
   real,
   index,
+  primaryKey,
   uniqueIndex,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
@@ -470,4 +471,48 @@ export const outboxEvents = sqliteTable(
     acceptedAt: text("accepted_at"),
   },
   (table) => [index("outbox_events_due_idx").on(table.status, table.nextTryAt)]
+);
+
+// ─── Push ───
+
+// Where to send push for someone in one browser. A row exists only while they
+// have push on there. The browser's id is a random one from a cookie.
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    // Unique, so a browser never gets the pushes of two people.
+    browserId: text("browser_id").notNull().unique(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    // The browser's address at its push service. Whoever has it can reach the
+    // browser, so it's a secret: never log it.
+    endpoint: text("endpoint").notNull().unique(),
+    // The browser's keys, which each push is encrypted with.
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    // The key of ours it was made with. The service refuses any other.
+    vapidPublicKey: text("vapid_public_key").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => [index("push_subscriptions_user_idx").on(table.userId)]
+);
+
+// A push still to be sent to one browser. Saved in the same transaction that
+// marks the event as accepted, and deleted once it's dealt with. It goes with
+// its subscription, so a browser someone has left gets nothing more.
+export const pushSends = sqliteTable(
+  "push_sends",
+  {
+    eventId: text("event_id")
+      .notNull()
+      .references(() => outboxEvents.id, { onDelete: "cascade" }),
+    subscriptionId: integer("subscription_id")
+      .notNull()
+      .references(() => pushSubscriptions.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.eventId, table.subscriptionId] })]
 );

@@ -37,6 +37,11 @@ function define<
    * by the first try is dropped.
    */
   recipientRole?: UserRole;
+  /** Left out for a type that is only shown in the feed. */
+  push?: {
+    /** How long after it happened it's still worth pushing. */
+    keepForDays: number;
+  };
   /** Must cope with anything it looks up being gone. */
   describe(references: References): Description;
 }) {
@@ -64,6 +69,7 @@ export const definitions = {
       lesson_id: z.number(),
     }),
     button: "Reply",
+    push: { keepForDays: 3 },
     describe({ replier_id, comment_id, lesson_id }) {
       const who = { strong: nameOf(replier_id) };
       const lesson = findLesson(lesson_id);
@@ -260,7 +266,7 @@ function formatAmount(cents: number) {
 }
 
 /** At most `limit` characters, cut between words, plus an ellipsis if cut. */
-function shorten(text: string, limit: number) {
+export function shorten(text: string, limit: number) {
   // Split by character, so that an emoji is never cut in half.
   const characters = [...text];
   if (characters.length <= limit) return text;
