@@ -1,6 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateVAPIDKeys } from "web-push";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { withoutOutbox } from "~/test/outbox";
+import { addUser, enrol } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
@@ -25,21 +28,6 @@ let base: ReturnType<typeof seedBaseData>;
 let knock: ReturnType<typeof useFakeKnock>;
 let lessonId: number;
 let learnerId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
-
-function enrol(userId: number) {
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId, courseId: base.course.id })
-    .run();
-}
 
 beforeEach(() => {
   testDb = createTestDb();
@@ -236,12 +224,9 @@ describe("a New Reply", () => {
 
   it("isn't created if the Reply fails", async () => {
     const discussionId = await startDiscussion();
-    testDb.run(
-      sql`create trigger fail_reply after insert on outbox_events
-          begin select raise(abort, 'no'); end`
+    await withoutOutbox(() =>
+      postOnLesson(base.instructor.id, "Like so.", discussionId)
     );
-    await postOnLesson(base.instructor.id, "Like so.", discussionId);
-    testDb.run(sql`drop trigger fail_reply`);
     await runJob({ now: new Date() });
 
     // Neither the Reply nor its event was kept.
@@ -424,7 +409,9 @@ describe("sending events", () => {
     await runJob({ now });
     knock.state = "down";
     await runJob({ now: new Date(now.getTime() + 60_000) });
-    expect((await openFeed(learnerId)).status).toBe("failed");
+    expect(await responseOf(openFeed(learnerId))).toMatchObject({
+      status: 503,
+    });
 
     vi.stubEnv("KNOCK_API_KEY", "sk_test_fake");
     knock.state = "accepts-then-breaks";
@@ -458,6 +445,20 @@ describe("sending events", () => {
   });
 });
 
+type VapidKeys = ReturnType<typeof generateVAPIDKeys>;
+
+/** Every setting that production needs, besides Knock's. */
+function setUpProduction() {
+  const keys = generateVAPIDKeys();
+  vi.stubEnv("DEV", false);
+  vi.stubEnv("VAPID_PUBLIC_KEY", keys.publicKey);
+  vi.stubEnv("VAPID_PRIVATE_KEY", keys.privateKey);
+  vi.stubEnv("RESEND_API_KEY", "re_fake");
+  vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
+  vi.stubEnv("APP_URL", "https://cadence.example");
+  return keys;
+}
+
 describe("starting the server", () => {
   it.each([
     "KNOCK_API_KEY",
@@ -468,15 +469,59 @@ describe("starting the server", () => {
     "ALERT_EMAIL_ADDRESS",
     "APP_URL",
   ])("is refused in production without %s", (name) => {
-    vi.stubEnv("DEV", false);
-    vi.stubEnv("VAPID_PUBLIC_KEY", "public");
-    vi.stubEnv("VAPID_PRIVATE_KEY", "private");
-    vi.stubEnv("RESEND_API_KEY", "re_fake");
-    vi.stubEnv("ALERT_EMAIL_ADDRESS", "developer@example.org");
-    vi.stubEnv("APP_URL", "https://cadence.example");
+    setUpProduction();
     vi.stubEnv(name, undefined);
 
     expect(() => startNotifications()).toThrow(name);
+  });
+
+  it.each([
+    ["https://cadence.example"],
+    ["https://cadence.example:8443/"],
+    // For a production build that runs on the developer's own computer.
+    ["http://localhost:3000"],
+  ])("works in production with APP_URL=%s", (address) => {
+    setUpProduction();
+    vi.stubEnv("APP_URL", address);
+
+    expect(() => startNotifications()()).not.toThrow();
+  });
+
+  it.each([
+    ["cadence.example"],
+    ["cadence.example:443"],
+    ["localhost:3000"],
+    ["http://cadence.example"],
+    ["mailto:hello@cadence.example"],
+  ])("is refused in production with APP_URL=%s", (address) => {
+    setUpProduction();
+    vi.stubEnv("APP_URL", address);
+
+    expect(() => startNotifications()()).toThrow("APP_URL");
+  });
+
+  it.each<[string, (keys: VapidKeys) => Partial<VapidKeys>]>([
+    [
+      "a cut-off private key",
+      (k) => ({ privateKey: k.privateKey.slice(0, -3) }),
+    ],
+    [
+      "a private key with a newline",
+      (k) => ({ privateKey: `${k.privateKey}\n` }),
+    ],
+    ["a padded private key", (k) => ({ privateKey: `${k.privateKey}=` })],
+    ["a cut-off public key", (k) => ({ publicKey: k.publicKey.slice(0, -3) })],
+    [
+      "keys from two pairs",
+      () => ({ publicKey: generateVAPIDKeys().publicKey }),
+    ],
+  ])("is refused in production with %s for push", (_, change) => {
+    const keys = setUpProduction();
+    const { publicKey, privateKey } = { ...keys, ...change(keys) };
+    vi.stubEnv("VAPID_PUBLIC_KEY", publicKey);
+    vi.stubEnv("VAPID_PRIVATE_KEY", privateKey);
+
+    expect(() => startNotifications()()).toThrow("VAPID_PRIVATE_KEY");
   });
 
   it("runs one job, however often development reloads the code", async () => {

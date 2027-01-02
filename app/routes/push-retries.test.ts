@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { accepted, postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { useFakeResend } from "~/test/fake-resend";
-import { responseOf, routeArgs } from "~/test/routes";
+import { routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
+import { repairCommand } from "~/lib/notifications/repair.server";
 import * as pushRoute from "./api.push";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 
@@ -26,6 +28,7 @@ type Browser = ReturnType<FakePush["newBrowser"]>;
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
+let knock: ReturnType<typeof useFakeKnock>;
 let push: FakePush;
 let resend: ReturnType<typeof useFakeResend>;
 let lessonId: number;
@@ -37,7 +40,7 @@ beforeEach(() => {
   testDb = createTestDb();
   current.db = testDb;
   base = seedBaseData(testDb);
-  useFakeKnock();
+  knock = useFakeKnock();
   push = useFakePush();
   resend = useFakeResend();
   vi.stubEnv("DEV", false);
@@ -73,27 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Posts to the push route, and keeps the cookie it gives back. */
-async function postPush(browser: Browser, form: Record<string, string>) {
-  const result: unknown = await pushRoute.action(
-    await routeArgs({
-      pattern: "/api/push",
-      params: {},
-      userId: learnerId,
-      form,
-      cookie: browser.cookie,
-    })
-  );
-  if (typeof result === "object" && result !== null && "init" in result) {
-    const init = result.init as ResponseInit | null;
-    const cookie = new Headers(init?.headers).get("Set-Cookie");
-    if (cookie) browser.cookie = cookie.split(";")[0];
-  }
-  return responseOf(Promise.resolve(result));
-}
-
-const turnOn = (browser: Browser) =>
-  postPush(browser, { intent: "turn-on", ...browser.subscription });
+const turnOn = (browser: Browser) => accepted(turnPushOn(browser, learnerId));
 
 /** A browser where the Learner has push on. */
 async function learnersBrowser(
@@ -263,12 +246,69 @@ describe("a push that a service doesn't take", () => {
     await reply();
     push.state = "down";
     await runAt(start);
-    await postPush(left, { intent: "turn-off" });
+    await accepted(postPush(left, learnerId, { intent: "turn-off" }));
 
     push.state = "up";
     await runAt(start + MINUTE);
     expect(left.received).toEqual([]);
     expect(kept.received).toHaveLength(1);
+  });
+});
+
+describe("the push of an event the developer resends", () => {
+  /** Has Knock miss a reply for a day, and gives back the id of its event. */
+  async function giveUp(state: typeof knock.state) {
+    await reply();
+    knock.state = state;
+    await runAt(start);
+    knock.state = "down";
+    await runAt(start + DAY);
+    knock.state = "up";
+    knock.forgetKeys();
+    const [id] =
+      (await repairCommand(["list"])).output.match(/[0-9a-f]{32}/) ?? [];
+    if (!id) throw new Error("No event failed.");
+    return id;
+  }
+  const resendAt = (id: string, time: number) =>
+    repairCommand(["resend", id], { now: new Date(time) });
+
+  it.each([
+    ["Knock never got it", "down"],
+    ["Knock had it all along", "accepts-then-breaks"],
+  ] as const)("arrives once, if %s", async (_, state) => {
+    const browser = await learnersBrowser();
+    const id = await giveUp(state);
+    expect(browser.received).toEqual([]);
+
+    const at = start + 30 * HOUR;
+    expect(await resendAt(id, at)).toMatchObject({ ok: true });
+    expect(await resendAt(id, at)).toMatchObject({ ok: false });
+    await runBetween(at, at + 2 * HOUR, 5 * MINUTE);
+
+    expect(browser.received).toEqual([
+      expect.objectContaining({ event: id, ttl: (72 - 30) * 3_600 }),
+    ]);
+    expect(push.requests).toHaveLength(1);
+  });
+
+  it("isn't sent if it's too old by then", async () => {
+    await learnersBrowser();
+    const id = await giveUp("down");
+    const at = start + 73 * HOUR;
+    expect(await resendAt(id, at)).toMatchObject({ ok: true });
+    await runBetween(at, at + HOUR, 5 * MINUTE);
+    expect(push.requests).toEqual([]);
+  });
+
+  it("isn't sent if Knock still doesn't take the event", async () => {
+    await learnersBrowser();
+    const id = await giveUp("down");
+    knock.state = "down";
+    const at = start + 30 * HOUR;
+    expect(await resendAt(id, at)).toMatchObject({ ok: false });
+    await runAt(at);
+    expect(push.requests).toEqual([]);
   });
 });
 
@@ -302,7 +342,7 @@ describe("a browser the service has forgotten", () => {
     await reply();
     push.answers.google = { status: 410 };
     await runAt(start);
-    await postPush(browser, { intent: "turn-off" });
+    await accepted(postPush(browser, learnerId, { intent: "turn-off" }));
     expect(await setup(browser)).toMatchObject({ wanted: false });
   });
 });
@@ -366,6 +406,20 @@ describe("every push failing", () => {
       expect(text).not.toContain(browser.subscription.endpoint);
       expect(text).not.toContain("Test Instructor");
     }
+  });
+
+  it("is emailed too if our own key is why, and they arrive once it's mended", async () => {
+    const browser = await learnersBrowser();
+    const key = process.env.VAPID_PRIVATE_KEY;
+    vi.stubEnv("VAPID_PRIVATE_KEY", key?.slice(0, -3));
+    await reply();
+    await runBetween(start, start + 62 * MINUTE);
+    expect(push.requests).toEqual([]);
+    expect(subjects()).toEqual([BROKEN]);
+
+    vi.stubEnv("VAPID_PRIVATE_KEY", key);
+    await runBetween(start + 63 * MINUTE, start + 80 * MINUTE);
+    expect(browser.received).toHaveLength(1);
   });
 
   it("isn't mentioned if it ends within the hour", async () => {

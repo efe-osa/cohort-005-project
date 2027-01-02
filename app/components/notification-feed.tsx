@@ -27,7 +27,9 @@ import {
 } from "~/lib/notifications/feed";
 import {
   EVERY_TYPE_OFF,
+  NO_PUSH,
   NOTIFICATION_SETTINGS_LINK,
+  PUSH_HELP,
 } from "~/lib/notifications/push";
 import { cn, formatRelativeTime } from "~/lib/utils";
 
@@ -138,10 +140,8 @@ const pushLines: Record<PushStatus, string | null> = {
   failed: null,
   on: "Push is on in this browser",
   off: "Push is off in this browser",
-  blocked: "Push is blocked in this browser",
+  ...NO_PUSH,
   unsupported: "Push isn't available in this browser",
-  "ios-unsupported": "Push isn't available on iPhone or iPad yet",
-  "not-set-up": "Push isn't set up here",
 };
 
 /**
@@ -162,14 +162,13 @@ function PushLine({ onOpen }: { onOpen: () => void }) {
           onClick={onOpen}
           className="flex items-center text-muted-foreground max-md:min-h-11 hover:text-foreground"
         >
-          Get told on this device, even when Cadence is closed.
+          {PUSH_HELP}
         </Link>
       </PushOffer>
     );
   }
-  const everyTypeIsOff = push.choices.every(({ on }) => !on);
   const line =
-    push.status === "on" && everyTypeIsOff
+    push.status === "on" && push.everyTypeIsOff
       ? EVERY_TYPE_OFF
       : pushLines[push.status];
   if (!line) return null;
@@ -237,11 +236,11 @@ export function FeedContents({
 
 const waitingLinks: Record<Waiting, { text: string; to: string }> = {
   "refund-requests": {
-    text: "See the Refund Requests waiting for review",
+    text: "See the refund requests waiting for review",
     to: "/admin/refunds",
   },
-  questions: {
-    text: "See the Questions waiting for an answer",
+  discussions: {
+    text: "See the discussions waiting for a reply",
     to: "/instructor/questions",
   },
 };
@@ -261,7 +260,7 @@ export function FeedTabs({ className }: { className?: string }) {
   const tabs = state?.feed?.status === "ready" ? state.feed.tabs : [];
   const hasTabs = tabs.length > 0;
 
-  // On a phone the open tab can be past the edge, for example after a reload.
+  // The open tab can be past the edge, for example after a reload.
   useEffect(() => {
     const element = row.current;
     if (!element) return;
@@ -278,7 +277,7 @@ export function FeedTabs({ className }: { className?: string }) {
       role="group"
       aria-label="Filter by area"
       className={cn(
-        "flex border-b max-md:overflow-x-auto max-md:[scrollbar-width:none]",
+        "flex overflow-x-auto border-b [scrollbar-width:thin] max-md:[scrollbar-width:none]",
         className
       )}
     >
@@ -289,7 +288,7 @@ export function FeedTabs({ className }: { className?: string }) {
           aria-pressed={tab === state.tab}
           onClick={() => state.chooseTab(tab)}
           className={cn(
-            "-mb-px border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap max-md:mb-0 max-md:min-h-11 max-md:shrink-0 max-md:px-3",
+            "shrink-0 border-b-2 px-2 py-2 text-xs font-medium whitespace-nowrap max-md:min-h-11 max-md:px-3",
             tab === state.tab
               ? "border-primary"
               : "border-transparent text-muted-foreground hover:text-foreground"
@@ -357,6 +356,10 @@ export function NotificationRow({
   const state = useNotificationFeed();
   const Icon = icons[item.type];
 
+  function see() {
+    if (!item.seen) void state?.markSeen(item.id);
+  }
+
   async function tick() {
     if (await state?.markSeen(item.id)) return;
     toast.error("That didn't work. Try again.");
@@ -367,8 +370,12 @@ export function NotificationRow({
       <Link
         to={item.link}
         onClick={() => {
-          if (!item.seen) void state?.markSeen(item.id);
+          see();
           onOpen?.();
+        }}
+        // The middle button opens a new tab, and doesn't count as a click.
+        onAuxClick={(event) => {
+          if (event.button === 1) see();
         }}
         className="group flex gap-3 py-3 pr-12 pl-4 text-sm hover:bg-accent"
       >

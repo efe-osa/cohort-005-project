@@ -13,7 +13,8 @@ import { data } from "react-router";
 import { db } from "~/db";
 import { purchases, courses } from "~/db/schema";
 import { eq } from "drizzle-orm";
-import { claimSeat, getSeatByCode, isUserEnrolled } from "~/lib/seats.server";
+import { isUserEnrolled } from "~/lib/access.server";
+import { claimSeat, getSeatByCode } from "~/lib/seats.server";
 
 function getCourseById(id: number) {
   return db.select().from(courses).where(eq(courses.id, id)).get();

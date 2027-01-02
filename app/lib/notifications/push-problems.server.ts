@@ -2,22 +2,22 @@ import { eq, isNotNull } from "drizzle-orm";
 import { db } from "~/db";
 import { pushSends, pushServices, pushSubscriptions } from "~/db/schema";
 import { isKnownOutage, trackOutages } from "./outages.server";
+import { prepareOnce } from "./prepared.server";
 import { serviceOf, type PushResult } from "./push-services.server";
+import { HOUR_MS } from "./time";
 
 // Decides when the developer needs to hear about push: only when it looks broken
 // for everyone. What it writes holds services, statuses and event ids only.
 
-const HOUR_MS = 60 * 60_000;
-
 /** What a service said about one push. */
-export type PushAnswer = {
+export type ServiceAnswer = {
   service: string;
   eventId: string;
   result: PushResult;
 };
 
 /** Call it at every run, with the answers that run got. */
-export function reportPushProblems(answers: PushAnswer[], now: Date) {
+export function reportPushProblems(answers: ServiceAnswer[], now: Date) {
   const working = servicesThat(answers, "accepted");
   for (const service of working) {
     const lastAcceptedAt = now.toISOString();
@@ -50,7 +50,10 @@ export function reportPushProblems(answers: PushAnswer[], now: Date) {
   reportAllFailing(working.size > 0, now);
 }
 
-function servicesThat(answers: PushAnswer[], outcome: PushResult["outcome"]) {
+function servicesThat(
+  answers: ServiceAnswer[],
+  outcome: PushResult["outcome"]
+) {
   return new Set(
     answers
       .filter(({ result }) => result.outcome === outcome)
@@ -58,7 +61,7 @@ function servicesThat(answers: PushAnswer[], outcome: PushResult["outcome"]) {
   );
 }
 
-function rejectionsBy(service: string, answers: PushAnswer[]) {
+function rejectionsBy(service: string, answers: ServiceAnswer[]) {
   const events = new Map<string, Set<string>>();
   for (const { service: from, eventId, result } of answers) {
     if (from !== service || result.outcome !== "rejected") continue;
@@ -84,14 +87,8 @@ Events: ${[...ids].join(", ")}`,
   }));
 }
 
-const ALL_FAILING = { area: "push", key: "all failing" };
-
-/**
- * One outage lasts while a service that was failing still is, even if another
- * takes a push meanwhile. Otherwise that push would lead to a second alert.
- */
-function reportAllFailing(hasWorked: boolean, now: Date) {
-  const retrying = db
+const pushesRetried = prepareOnce(() =>
+  db
     .select({ send: pushSends, endpoint: pushSubscriptions.endpoint })
     .from(pushSends)
     .innerJoin(
@@ -99,7 +96,17 @@ function reportAllFailing(hasWorked: boolean, now: Date) {
       eq(pushSends.subscriptionId, pushSubscriptions.id)
     )
     .where(isNotNull(pushSends.lastError))
-    .all();
+    .prepare()
+);
+
+const ALL_FAILING = { area: "push", key: "all failing" };
+
+/**
+ * One outage lasts while a service that was failing still is, even if another
+ * takes a push meanwhile. Otherwise that push would lead to a second alert.
+ */
+function reportAllFailing(hasWorked: boolean, now: Date) {
+  const retrying = pushesRetried().all();
   if (retrying.length === 0 && !hasWorked) return;
 
   const accepted = lastAccepted();

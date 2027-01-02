@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { createUser, enrol } from "~/test/people";
+import { accepted, postPush, turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -11,7 +13,6 @@ import { runJob } from "~/lib/notifications/job.server";
 import { repairCommand } from "~/lib/notifications/repair.server";
 import * as reviewRoute from "./admin.refunds";
 import * as feedRoute from "./api.notifications";
-import * as pushRoute from "./api.push";
 import * as pushTypesRoute from "./api.push-types";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -26,7 +27,6 @@ vi.mock("~/db", () => ({
   },
 }));
 
-type Browser = ReturnType<ReturnType<typeof useFakePush>["newBrowser"]>;
 type User = typeof schema.users.$inferSelect;
 
 const { PushType, UserRole } = schema;
@@ -67,31 +67,16 @@ beforeEach(() => {
     .values({ moduleId: module.id, title: "Closures", position: 1 })
     .returning()
     .get().id;
-  ada = addUser("Ada");
-  ben = addUser("Ben");
-  enrol(ada);
-  enrol(ben);
+  ada = createUser("Ada");
+  ben = createUser("Ben");
+  enrol(ada.id);
+  enrol(ben.id);
   start = Date.now() + MINUTE;
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-function addUser(name: string, role = UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get();
-}
-
-function enrol(user: User) {
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId: user.id, courseId: base.course.id })
-    .run();
-}
 
 function startDiscussion(user: User) {
   return testDb
@@ -118,7 +103,7 @@ async function reply(user: User, parentId: number) {
 
 /** Someone buys the course and asks for the money back. */
 async function askForRefund(name: string) {
-  const buyer = addUser(name);
+  const buyer = createUser(name);
   await responseOf(
     purchaseRoute.action(
       await routeArgs({
@@ -231,8 +216,8 @@ describe("at Knock", () => {
 
   it("deletes them again after 24 hours, in case a late event brought them back", async () => {
     const [dora, eve] = [
-      addUser("Dora", UserRole.Admin),
-      addUser("Eve", UserRole.Admin),
+      createUser("Dora", UserRole.Admin),
+      createUser("Eve", UserRole.Admin),
     ];
     await askForRefund("Cleo");
     // Knock takes the event, but we never hear, so it must be sent again as it was.
@@ -299,24 +284,9 @@ function eventsNaming({ knockId }: User) {
     ).length;
 }
 
-async function postPush(user: User, browser: Browser, intent: string) {
-  const result = await pushRoute.action(
-    await routeArgs({
-      pattern: "/api/push",
-      params: {},
-      userId: user.id,
-      form: { intent, ...browser.subscription },
-      cookie: browser.cookie,
-    })
-  );
-  const cookie = new Headers(result.init?.headers).get("Set-Cookie");
-  if (cookie) browser.cookie = cookie.split(";")[0];
-  return result.data;
-}
-
-async function turnPushOn(user: User) {
+async function newBrowserOf(user: User) {
   const browser = push.newBrowser();
-  await postPush(user, browser, "turn-on");
+  await accepted(turnPushOn(browser, user.id));
   return browser;
 }
 
@@ -329,8 +299,8 @@ async function switchesOn(user: User) {
 
 describe("in Cadence", () => {
   it("deletes push and its choices at once, and only that person's", async () => {
-    const adas = await turnPushOn(ada);
-    const bens = await turnPushOn(ben);
+    const adas = await newBrowserOf(ada);
+    const bens = await newBrowserOf(ben);
     for (const user of [ada, ben]) {
       await pushTypesRoute.action(
         await routeArgs({
@@ -344,12 +314,13 @@ describe("in Cadence", () => {
 
     cleanUp(ada);
 
-    expect(await postPush(ada, adas, "visit")).toMatchObject({
-      endpoint: null,
-      wanted: false,
+    expect(await postPush(adas, ada.id, { intent: "visit" })).toMatchObject({
+      body: { endpoint: null, wanted: false },
     });
     expect(await switchesOn(ada)).toEqual([true]);
-    expect(await postPush(ben, bens, "visit")).toMatchObject({ wanted: true });
+    expect(await postPush(bens, ben.id, { intent: "visit" })).toMatchObject({
+      body: { wanted: true },
+    });
     expect(await switchesOn(ben)).toEqual([false]);
   });
 
@@ -376,8 +347,8 @@ describe("in Cadence", () => {
   });
 
   it("takes them out of a shared event that Knock hasn't been sent", async () => {
-    const dora = addUser("Dora", UserRole.Admin);
-    const eve = addUser("Eve", UserRole.Admin);
+    const dora = createUser("Dora", UserRole.Admin);
+    const eve = createUser("Eve", UserRole.Admin);
     await askForRefund("Cleo");
 
     cleanUp(dora);
@@ -389,8 +360,8 @@ describe("in Cadence", () => {
   });
 
   it("takes them out of a shared event that failed, so a resend leaves them out", async () => {
-    const dora = addUser("Dora", UserRole.Admin);
-    const eve = addUser("Eve", UserRole.Admin);
+    const dora = createUser("Dora", UserRole.Admin);
+    const eve = createUser("Eve", UserRole.Admin);
     await askForRefund("Cleo");
     knock.state = "down";
     await runAt(start);

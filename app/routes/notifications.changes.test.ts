@@ -1,18 +1,23 @@
-import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import {
+  buySeats,
+  changeRole,
+  claimSeat,
+  courseStatus,
+  editCourseStatus,
+  manageCourseStatus,
+  roleOf,
+  seatsOf,
+} from "~/test/course-actions";
+import { withoutOutbox } from "~/test/outbox";
+import { addUser, enrol } from "~/test/people";
 import { useFakeKnock } from "~/test/fake-knock";
 import { responseOf, routeArgs } from "~/test/routes";
 import * as schema from "~/db/schema";
 import { runJob } from "~/lib/notifications/job.server";
-import * as manageCoursesRoute from "./admin.courses";
-import * as manageUsersRoute from "./admin.users";
 import * as feedRoute from "./api.notifications";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
-import * as purchaseRoute from "./courses.$slug.purchase";
-import * as courseEditorRoute from "./instructor.$courseId";
-import * as redeemRoute from "./redeem.$code";
-import * as teamRoute from "./team";
 
 // New Discussion, Course status changed, Seat claimed and Role changed. How a
 // Notification travels is covered in notifications.test.ts.
@@ -31,21 +36,6 @@ let base: ReturnType<typeof seedBaseData>;
 let knock: ReturnType<typeof useFakeKnock>;
 let adminId: number;
 let lessonId: number;
-
-function addUser(name: string, role = schema.UserRole.Student) {
-  return testDb
-    .insert(schema.users)
-    .values({ name, email: `${name.toLowerCase()}@example.com`, role })
-    .returning()
-    .get().id;
-}
-
-function enrol(userId: number) {
-  testDb
-    .insert(schema.enrollments)
-    .values({ userId, courseId: base.course.id })
-    .run();
-}
 
 beforeEach(() => {
   testDb = createTestDb();
@@ -80,16 +70,6 @@ async function notifications(userId: number) {
 async function sent() {
   await runJob({ now: new Date() });
   return knock.triggers;
-}
-
-/** Runs something while no event can be saved. */
-async function withoutOutbox(run: () => Promise<unknown>) {
-  testDb.run(
-    sql`create trigger fail_event before insert on outbox_events
-        begin select raise(abort, 'no'); end`
-  );
-  await run();
-  testDb.run(sql`drop trigger fail_event`);
 }
 
 /** Checks that Knock got only these references, plus what every event has. */
@@ -191,43 +171,6 @@ describe("a New Discussion", () => {
 
 // ─── Course status changed ───
 
-async function manageCourseStatus(userId: number, status: string) {
-  return responseOf(
-    manageCoursesRoute.action(
-      await routeArgs({
-        pattern: "/admin/courses",
-        params: {},
-        userId,
-        form: {
-          intent: "update-status",
-          courseId: String(base.course.id),
-          status,
-        },
-      })
-    )
-  );
-}
-
-async function editCourseStatus(userId: number, status: string) {
-  return responseOf(
-    courseEditorRoute.action(
-      await routeArgs({
-        pattern: "/instructor/:courseId",
-        params: { courseId: String(base.course.id) },
-        userId,
-        form: { intent: "update-status", status },
-      })
-    )
-  );
-}
-
-async function courseStatus() {
-  const { courses } = await manageCoursesRoute.loader(
-    await routeArgs({ pattern: "/admin/courses", params: {}, userId: adminId })
-  );
-  return courses.find(({ id }) => id === base.course.id)?.status;
-}
-
 describe("Course status changed", () => {
   it.each([
     ["Manage Courses", manageCourseStatus],
@@ -259,7 +202,7 @@ describe("Course status changed", () => {
   it("isn't created for the instructor's own change", async () => {
     await editCourseStatus(base.instructor.id, "draft");
 
-    expect(await courseStatus()).toBe("draft");
+    expect(await courseStatus(adminId)).toBe("draft");
     expect(await sent()).toEqual([]);
   });
 
@@ -267,7 +210,7 @@ describe("Course status changed", () => {
     testDb.update(schema.courses).set({ instructorId: adminId }).run();
     await manageCourseStatus(adminId, "draft");
 
-    expect(await courseStatus()).toBe("draft");
+    expect(await courseStatus(adminId)).toBe("draft");
     expect(await sent()).toEqual([]);
   });
 
@@ -294,7 +237,7 @@ describe("Course status changed", () => {
       expect(manageCourseStatus(adminId, "archived")).rejects.toThrow()
     );
 
-    expect(await courseStatus()).toBe("published");
+    expect(await courseStatus(adminId)).toBe("published");
   });
 
   it("gives Knock references only", async () => {
@@ -311,52 +254,9 @@ describe("Course status changed", () => {
 
 // ─── Seat claimed ───
 
-/** Buys a Team Licence and gives back the codes of its Seats. */
-async function buySeats(quantity: number, buyerId = base.user.id) {
-  const before = await seatCodes(buyerId);
-  await responseOf(
-    purchaseRoute.action(
-      await routeArgs({
-        pattern: "/courses/:slug/purchase",
-        params: { slug },
-        userId: buyerId,
-        country: "US",
-        form: { intent: "confirm-team-purchase", quantity: String(quantity) },
-      })
-    )
-  );
-  return (await seatCodes(buyerId)).filter((code) => !before.includes(code));
-}
-
-async function teamPage(userId: number) {
-  return teamRoute.loader(
-    await routeArgs({ pattern: "/team", params: {}, userId })
-  );
-}
-
-/** None for someone who hasn't bought a Team Licence yet. */
-async function seatCodes(buyerId: number) {
-  const page = await teamPage(buyerId).catch(() => null);
-  return page?.couponRows.map(({ code }) => code) ?? [];
-}
-
-async function claimSeat(code: string, userId: number) {
-  return responseOf(
-    redeemRoute.action(
-      await routeArgs({
-        pattern: "/redeem/:code",
-        params: { code },
-        userId,
-        country: "US",
-        form: { intent: "confirm-redeem" },
-      })
-    )
-  );
-}
-
 describe("Seat claimed", () => {
   it("reaches the Buyer, with how many are claimed", async () => {
-    const [first, second] = await buySeats(3);
+    const [first, second] = await buySeats(base.user.id, 3);
     await claimSeat(first, addUser("Ben"));
     await sent();
     await claimSeat(second, addUser("Mia"));
@@ -381,10 +281,10 @@ describe("Seat claimed", () => {
   });
 
   it("counts only the Team Licence the Seat is in", async () => {
-    const [earlier] = await buySeats(5);
+    const [earlier] = await buySeats(base.user.id, 5);
     await claimSeat(earlier, addUser("Ben"));
     await sent();
-    const [seat] = await buySeats(2);
+    const [seat] = await buySeats(base.user.id, 2);
     await claimSeat(seat, addUser("Mia"));
 
     const [{ text }] = await notifications(base.user.id);
@@ -392,7 +292,7 @@ describe("Seat claimed", () => {
   });
 
   it("isn't created for a Team Admin claiming their own Seat, which still counts", async () => {
-    const [own, other] = await buySeats(2);
+    const [own, other] = await buySeats(base.user.id, 2);
     await claimSeat(own, base.user.id);
     expect(await sent()).toEqual([]);
 
@@ -402,17 +302,18 @@ describe("Seat claimed", () => {
   });
 
   it("isn't claimed if its event can't be saved", async () => {
-    const [seat] = await buySeats(1);
+    const [seat] = await buySeats(base.user.id, 1);
     await withoutOutbox(() =>
       expect(claimSeat(seat, addUser("Ben"))).rejects.toThrow()
     );
 
-    const { couponRows } = await teamPage(base.user.id);
-    expect(couponRows).toMatchObject([{ redeemedByEmail: null }]);
+    expect(await seatsOf(base.user.id)).toMatchObject([
+      { redeemedByEmail: null },
+    ]);
   });
 
   it("gives Knock references only", async () => {
-    const [seat] = await buySeats(2);
+    const [seat] = await buySeats(base.user.id, 2);
     await claimSeat(seat, addUser("Ben"));
 
     await expectReferences({
@@ -426,26 +327,6 @@ describe("Seat claimed", () => {
 });
 
 // ─── Role changed ───
-
-async function changeRole(byUserId: number, userId: number, role: string) {
-  return responseOf(
-    manageUsersRoute.action(
-      await routeArgs({
-        pattern: "/admin/users",
-        params: {},
-        userId: byUserId,
-        form: { intent: "update-role", userId: String(userId), role },
-      })
-    )
-  );
-}
-
-async function roleOf(userId: number) {
-  const { users } = await manageUsersRoute.loader(
-    await routeArgs({ pattern: "/admin/users", params: {}, userId: adminId })
-  );
-  return users.find(({ id }) => id === userId)?.role;
-}
 
 describe("Role changed", () => {
   it.each([
@@ -480,7 +361,7 @@ describe("Role changed", () => {
     const other = addUser("Olu", schema.UserRole.Admin);
     await changeRole(other, other, "student");
 
-    expect(await roleOf(other)).toBe("student");
+    expect(await roleOf(adminId, other)).toBe("student");
     expect(await sent()).toEqual([]);
   });
 
@@ -489,15 +370,14 @@ describe("Role changed", () => {
       expect(changeRole(adminId, base.user.id, "admin")).rejects.toThrow()
     );
 
-    expect(await roleOf(base.user.id)).toBe("student");
+    expect(await roleOf(adminId, base.user.id)).toBe("student");
   });
 });
 
 describe("someone with several roles", () => {
   it("finds each Notification in its tab, and Role changed only under All", async () => {
     // An instructor who is also a Team Admin, and whose role comes and goes.
-    await buySeats(2, base.instructor.id);
-    const [code] = await seatCodes(base.instructor.id);
+    const [code] = await buySeats(base.instructor.id, 2);
     await claimSeat(code, base.user.id);
     await manageCourseStatus(adminId, "archived");
     await changeRole(adminId, base.instructor.id, "student");

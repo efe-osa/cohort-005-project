@@ -1,5 +1,6 @@
-import type { outboxEvents } from "~/db/schema";
+import { z } from "zod";
 import { EmailType } from "~/db/schema";
+import type { OutboxEvent } from "./outbox.server";
 
 // The refund emails: who may get one, and what is logged about the rest. Their
 // text is written in `refunds.server.ts` and saved in the outbox.
@@ -7,27 +8,51 @@ import { EmailType } from "~/db/schema";
 /** The one workflow at Knock that sends every refund email. */
 export const EMAIL_WORKFLOW = "refund-email";
 
+const contentSchema = z.object({
+  refund_request_id: z.number(),
+  subject: z.string(),
+  text: z.string(),
+  link: z.string(),
+});
+
 /** What an email saves in the outbox, and what its workflow's template uses. */
-export type EmailContent = {
-  refund_request_id: number;
-  subject: string;
-  text: string;
-  link: string;
-};
+export type EmailContent = z.infer<typeof contentSchema>;
+
+/** Not for one that was skipped, which keeps only its Refund Request. */
+export function emailContentOf(event: OutboxEvent): EmailContent {
+  return contentSchema.parse(event.payload);
+}
 
 const DEVELOPMENT_URL = "http://localhost:5173";
 
-/** Cadence's own address, for links that are opened from outside it. */
-export function absoluteUrl(path: string) {
-  const site = process.env.APP_URL;
-  return new URL(path, site && URL.canParse(site) ? site : DEVELOPMENT_URL)
-    .href;
+/**
+ * Null if the setting is missing or isn't a web address. Being readable isn't
+ * enough: "localhost:3000" is read as a scheme, and no link can be made from it.
+ */
+function siteAddress() {
+  const { APP_URL } = process.env;
+  if (!APP_URL || !URL.canParse(APP_URL)) return null;
+  const site = new URL(APP_URL);
+  return ["https:", "http:"].includes(site.protocol) ? site : null;
 }
 
-/** What production can't send email without. An unreadable address counts. */
+/** Cadence's own address, for links that are opened from outside it. */
+export function absoluteUrl(path: string) {
+  return new URL(path, siteAddress() ?? DEVELOPMENT_URL).href;
+}
+
+/** What production can't send email without. */
 export function missingEmailSettings() {
-  const { APP_URL } = process.env;
-  return APP_URL && URL.canParse(APP_URL) ? [] : ["APP_URL"];
+  return process.env.APP_URL ? [] : ["APP_URL"];
+}
+
+/** Production is on https, unless its build is run on a developer's computer. */
+export function invalidEmailSettings() {
+  if (!process.env.APP_URL) return [];
+  const site = siteAddress();
+  return site?.protocol === "https:" || site?.hostname === "localhost"
+    ? []
+    : ["APP_URL, which must start with https://"];
 }
 
 export function isEmail(type: string): type is EmailType {
@@ -47,11 +72,8 @@ export function mayReceiveEmail(address: string) {
 }
 
 /** Logs an email that won't be sent. Only development shows what it said. */
-export function logUnsentEmail(
-  event: typeof outboxEvents.$inferSelect,
-  why: string
-) {
-  const { refund_request_id, subject, text, link } = event.payload;
+export function logUnsentEmail(event: OutboxEvent, why: string) {
+  const { refund_request_id, subject, text, link } = emailContentOf(event);
   console.log(
     `[email] Not sent, because ${why}: ${event.type} for Refund Request ${refund_request_id}`
   );

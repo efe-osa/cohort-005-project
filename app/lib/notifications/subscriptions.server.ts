@@ -5,7 +5,9 @@ import { db } from "~/db";
 import { PushAnswer, pushBrowsers, pushSubscriptions } from "~/db/schema";
 import { REFUSED_ADDRESS, type PushSetup, type Refusal } from "./push";
 import type { Transaction } from "./outbox.server";
+import { prepareOnce } from "./prepared.server";
 import { isPushAddress, pushKeys } from "./push-services.server";
+import { DAY_MS, daysAgo } from "./time";
 
 // Who has push on in which browser, and who wants it back when they return.
 
@@ -56,8 +58,7 @@ export async function readPushSetup(
             )
           )
           .get();
-  const record =
-    browserId === null ? undefined : findRecord(browserId, userId);
+  const record = browserId === null ? undefined : findRecord(browserId, userId);
   return {
     status: "ready",
     publicKey: keys.publicKey,
@@ -66,8 +67,6 @@ export async function readPushSetup(
     mayOffer: record === undefined || mayOfferAgain(record),
   };
 }
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** After "Not now" we offer push once more, 30 days later. */
 function mayOfferAgain(record: typeof pushBrowsers.$inferSelect) {
@@ -137,8 +136,8 @@ export async function visitBrowser(request: Request, userId: number | null) {
 
 /**
  * Stops push in this browser for everyone but the person now signed in, or for
- * everyone if that's nobody. Call it wherever that changes. Their other
- * browsers keep it, and it comes back here when they do.
+ * everyone if that's nobody. `signIn` and `signOut` call it when that changes.
+ * Their other browsers keep it, and it comes back here when they do.
  */
 export async function stopPushOfOthers(
   request: Request,
@@ -156,11 +155,7 @@ export async function stopPushOfOthers(
     .run();
 }
 
-/** Deletes what we know about browsers that people no longer visit. */
-export function forgetUnvisitedBrowsers(now: Date) {
-  const daysAgo = (days: number) =>
-    new Date(now.getTime() - days * DAY_MS).toISOString();
-
+const unvisitedSubscriptionsDeletion = prepareOnce(() => {
   const recentVisit = db
     .select({ id: pushBrowsers.browserId })
     .from(pushBrowsers)
@@ -168,13 +163,23 @@ export function forgetUnvisitedBrowsers(now: Date) {
       and(
         eq(pushBrowsers.browserId, pushSubscriptions.browserId),
         eq(pushBrowsers.userId, pushSubscriptions.userId),
-        gte(pushBrowsers.lastVisitAt, daysAgo(30))
+        gte(pushBrowsers.lastVisitAt, sql.placeholder("since"))
       )
     );
-  db.delete(pushSubscriptions).where(notExists(recentVisit)).run();
-  db.delete(pushBrowsers)
-    .where(lt(pushBrowsers.lastVisitAt, daysAgo(365)))
-    .run();
+  return db.delete(pushSubscriptions).where(notExists(recentVisit)).prepare();
+});
+
+const unvisitedBrowsersDeletion = prepareOnce(() =>
+  db
+    .delete(pushBrowsers)
+    .where(lt(pushBrowsers.lastVisitAt, sql.placeholder("since")))
+    .prepare()
+);
+
+/** Deletes what we know about browsers that people no longer visit. */
+export function forgetUnvisitedBrowsers(now: Date) {
+  unvisitedSubscriptionsDeletion().run({ since: daysAgo(30, now) });
+  unvisitedBrowsersDeletion().run({ since: daysAgo(365, now) });
 }
 
 /**

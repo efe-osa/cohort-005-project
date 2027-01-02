@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { turnPushOn } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
 import { responseOf, routeArgs } from "~/test/routes";
@@ -10,7 +11,6 @@ import { runJob } from "~/lib/notifications/job.server";
 import * as manageCoursesRoute from "./admin.courses";
 import * as reviewRoute from "./admin.refunds";
 import * as manageUsersRoute from "./admin.users";
-import * as pushRoute from "./api.push";
 import * as pushTypesRoute from "./api.push-types";
 import * as lessonRoute from "./courses.$slug.lessons.$lessonId";
 import * as purchaseRoute from "./courses.$slug.purchase";
@@ -78,17 +78,8 @@ afterEach(() => {
 /** A browser where this person has push on. */
 async function newBrowserOf(userId: number) {
   const browser = push.newBrowser();
-  const answer = await responseOf(
-    pushRoute.action(
-      await routeArgs({
-        pattern: "/api/push",
-        params: {},
-        userId,
-        form: { intent: "turn-on", ...browser.subscription },
-      })
-    )
-  );
-  expect(answer.status).toBe(200);
+  const { status } = await turnPushOn(browser, userId);
+  expect(status).toBe(200);
   return browser;
 }
 
@@ -154,6 +145,11 @@ async function setRole(userId: number, role: schema.UserRole) {
       form: { intent: "update-role", userId: String(userId), role },
     })
   );
+}
+
+/** Nothing in Cadence does this yet. It's the only course. */
+function giveCourseTo(userId: number) {
+  testDb.update(schema.courses).set({ instructorId: userId }).run();
 }
 
 /** Buys the course, which also enrols them. */
@@ -307,7 +303,49 @@ describe("the switches someone sees", () => {
     expect(await switches(learnerId)).toEqual([[PushType.Replies, false]]);
   });
 
-  it("are hidden when their role changes, and come back as they were", async () => {
+  it.each([UserRole.Admin, UserRole.Student])(
+    "include the Teaching ones for a course's owner whose role is %s",
+    async (role) => {
+      await turnOff(instructorId, PushType.NewDiscussions);
+      await setRole(instructorId, role);
+
+      expect(await switches(instructorId)).toEqual([
+        [PushType.Replies, true],
+        [PushType.NewDiscussions, false],
+        [PushType.CourseStatusChanges, true],
+        ...(role === UserRole.Admin
+          ? [[PushType.NewRefundRequests, true]]
+          : []),
+      ]);
+    }
+  );
+
+  it("include the Teaching ones for an instructor without a course", async () => {
+    giveCourseTo(adminId);
+    expect(await switches(instructorId)).toEqual([
+      [PushType.Replies, true],
+      [PushType.NewDiscussions, true],
+      [PushType.CourseStatusChanges, true],
+    ]);
+  });
+
+  it("are hidden from someone who loses their last course, and come back as they were", async () => {
+    await setRole(instructorId, UserRole.Student);
+    await turnOff(instructorId, PushType.NewDiscussions);
+
+    giveCourseTo(adminId);
+    expect(await switches(instructorId)).toEqual([[PushType.Replies, true]]);
+
+    giveCourseTo(instructorId);
+    expect(await switches(instructorId)).toEqual([
+      [PushType.Replies, true],
+      [PushType.NewDiscussions, false],
+      [PushType.CourseStatusChanges, true],
+    ]);
+  });
+
+  it("are hidden from someone without a course who loses the role, and come back as they were", async () => {
+    giveCourseTo(adminId);
     await turnOff(instructorId, PushType.NewDiscussions);
 
     await setRole(instructorId, UserRole.Student);
@@ -321,6 +359,56 @@ describe("the switches someone sees", () => {
     ]);
   });
 });
+
+describe.each([UserRole.Admin, UserRole.Student])(
+  "a course's owner whose role is %s",
+  (role) => {
+    let browser: Browser;
+
+    beforeEach(async () => {
+      await buy(learnerId);
+      await setRole(instructorId, role);
+      await runJob({ now: new Date() });
+      browser = await newBrowserOf(instructorId);
+      knock.triggers.length = 0;
+    });
+
+    async function teach() {
+      await comment(learnerId);
+      await changeStatus("archived");
+      await runJob({ now: new Date() });
+    }
+
+    it("is pushed what happens in it", async () => {
+      await teach();
+
+      expect(bodies(browser).sort()).toEqual([
+        "Test Course was changed from Published to Archived by a Platform Admin",
+        "Test User started a discussion on Closures in Test Course",
+      ]);
+    });
+
+    it("can turn both types off, and still finds them in the feed", async () => {
+      await turnOff(instructorId, PushType.NewDiscussions);
+      await turnOff(instructorId, PushType.CourseStatusChanges);
+      await teach();
+
+      expect(browser.received).toEqual([]);
+      const triggered = knock.triggers.map(({ workflow }) => workflow);
+      expect(triggered.sort()).toEqual([
+        "course-status-changed",
+        "new-discussion",
+      ]);
+    });
+
+    it("is pushed nothing about it once it's someone else's", async () => {
+      giveCourseTo(adminId);
+      await teach();
+
+      expect(browser.received).toEqual([]);
+    });
+  }
+);
 
 describe("turning a type off", () => {
   beforeEach(() => buy(learnerId));

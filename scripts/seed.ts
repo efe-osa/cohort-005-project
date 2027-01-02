@@ -63,7 +63,10 @@ function makeRandom(seed: number): () => number {
 async function seed() {
   console.log("Seeding database...");
 
-  // Drop and recreate tables for a clean seed
+  // Drop and recreate tables for a clean seed. The tables behind Notifications
+  // and push, down to knock_deletions, start empty: made-up events would be sent
+  // to Knock, and only a real browser can make a push subscription. The rest of
+  // them record what happens to those. Everyone's Knock id is made on insert.
   sqlite.exec(`
     DROP TABLE IF EXISTS developer_alerts;
     DROP TABLE IF EXISTS outages;

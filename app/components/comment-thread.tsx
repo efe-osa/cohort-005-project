@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useFetcher, useLocation } from "react-router";
 import { toast } from "sonner";
 import { MessageSquare, Pencil, Reply, Trash2 } from "lucide-react";
-import { PushOffer, usePushOffer } from "~/components/push-offer";
+import { PushOfferBox, usePushOffer } from "~/components/push-offer";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Textarea } from "~/components/ui/textarea";
@@ -415,14 +415,10 @@ export function CommentThread({
         {canPost && (
           <div className="mt-6 border-t pt-6">
             {isPushOffered && (
-              <PushOffer className="mb-6 rounded-md border bg-muted/50 p-3">
-                <p className="font-medium">
-                  Want to know when someone replies?
-                </p>
-                <p className="mt-1 text-muted-foreground">
-                  Get told on this device, even when Cadence is closed.
-                </p>
-              </PushOffer>
+              <PushOfferBox
+                className="mb-6"
+                question="Want to know when someone replies?"
+              />
             )}
             <CommentForm
               intent="create-comment"

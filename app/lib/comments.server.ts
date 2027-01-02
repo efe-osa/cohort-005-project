@@ -2,32 +2,15 @@ import { eq } from "drizzle-orm";
 import { db } from "~/db";
 import {
   comments,
-  courses,
-  lessons,
-  modules,
   NotificationType,
   UserRole,
   users,
 } from "~/db/schema";
 import { canOpenCourse } from "~/lib/access.server";
+import { getCourseForLesson } from "~/lib/lessons.server";
 import { knockIdOf } from "~/lib/users.server";
 import { saveEvent, type Transaction } from "~/lib/notifications/outbox.server";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
-
-export function getCourseForLesson(lessonId: number) {
-  return db
-    .select({
-      courseId: courses.id,
-      courseTitle: courses.title,
-      courseSlug: courses.slug,
-      instructorId: courses.instructorId,
-    })
-    .from(lessons)
-    .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .innerJoin(courses, eq(modules.courseId, courses.id))
-    .where(eq(lessons.id, lessonId))
-    .get();
-}
 
 export function getCommentById(commentId: number) {
   return db.select().from(comments).where(eq(comments.id, commentId)).get();

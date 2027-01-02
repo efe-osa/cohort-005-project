@@ -372,7 +372,7 @@ export function makeRefundRequest(
         causedBy: purchase.userId,
         occurredAt: request.requestedAt,
       });
-      emailBuyer(tx, EmailType.RefundRequested, {
+      emailBuyer(tx, EmailType.RefundRequestMade, {
         request: {
           id: request.id,
           buyerId: purchase.userId,
@@ -561,7 +561,7 @@ export function approveRefundRequest(requestId: number, adminId: number) {
         adminId,
         decidedAt: now,
       });
-      emailBuyer(tx, EmailType.RefundApproved, {
+      emailBuyer(tx, EmailType.RefundRequestApproved, {
         request,
         subject: decisionSubject(request),
         lines: [
@@ -604,7 +604,7 @@ export function declineRefundRequest(
         adminId,
         decidedAt: now,
       });
-      emailBuyer(tx, EmailType.RefundDeclined, {
+      emailBuyer(tx, EmailType.RefundRequestDeclined, {
         request,
         subject: decisionSubject(request),
         lines: [

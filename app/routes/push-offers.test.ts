@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { postPush } from "~/test/push-actions";
 import { useFakeKnock } from "~/test/fake-knock";
 import { useFakePush } from "~/test/fake-push";
-import { responseOf, routeArgs } from "~/test/routes";
 import { runJob } from "~/lib/notifications/job.server";
-import * as pushRoute from "./api.push";
 
 const current = vi.hoisted(() => ({ db: undefined as unknown }));
 vi.mock("~/db", () => ({
@@ -41,31 +40,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** Posts to the push route, and keeps the cookie it gives back. */
-async function post(
+type From = { userId?: number | null; from?: Browser };
+
+const post = (
   form: Record<string, string>,
   { userId = learnerId, from = browser }: From = {}
-) {
-  const result: unknown = await pushRoute
-    .action(
-      await routeArgs({
-        pattern: "/api/push",
-        params: {},
-        userId,
-        form,
-        cookie: from.cookie,
-      })
-    )
-    .catch((thrown: unknown) => thrown);
-  if (typeof result === "object" && result !== null && "init" in result) {
-    const init = result.init as ResponseInit | null;
-    const cookie = new Headers(init?.headers).get("Set-Cookie");
-    if (cookie) from.cookie = cookie.split(";")[0];
-  }
-  return responseOf(Promise.resolve(result));
-}
-
-type From = { userId?: number | null; from?: Browser };
+) => postPush(from, userId, form);
 
 const answer = (answer: string, from?: From) =>
   post({ intent: "answer", answer }, from);
