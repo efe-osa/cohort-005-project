@@ -27,6 +27,8 @@ const messageSchema = z.object({
   body: z.string(),
 });
 
+type Service = keyof typeof SERVICES;
+
 type Received = z.infer<typeof messageSchema> & {
   /** How long the service keeps it for a browser that is closed, in seconds. */
   ttl: number;
@@ -45,21 +47,30 @@ afterEach(() => {
  * Call it in `beforeEach`, after `useFakeKnock`.
  */
 export function useFakePush() {
-  const { publicKey, privateKey } = generateVAPIDKeys();
-  vi.stubEnv("VAPID_PUBLIC_KEY", publicKey);
-  vi.stubEnv("VAPID_PRIVATE_KEY", privateKey);
+  let publicKey: string;
+  function changeKeys() {
+    const keys = generateVAPIDKeys();
+    publicKey = keys.publicKey;
+    vi.stubEnv("VAPID_PUBLIC_KEY", keys.publicKey);
+    vi.stubEnv("VAPID_PRIVATE_KEY", keys.privateKey);
+  }
+  changeKeys();
 
   const browsers = new Map<string, ReturnType<typeof makeBrowser>>();
   const push = {
     /** `silent` never answers. */
     state: "up" as "up" | "down" | "silent",
+    /** What one service answers instead, whatever it's sent. */
+    answers: {} as Partial<
+      Record<Service, { status: number; headers?: Record<string, string> }>
+    >,
+    /** Replaces our keys. Browsers that subscribed before keep the old one. */
+    changeKeys,
     /** The hosts of every request, whatever the answer. */
     requests: [] as string[],
     /** A browser that has subscribed with the current key. */
-    newBrowser(service: keyof typeof SERVICES = "google") {
-      const browser = makeBrowser(
-        SERVICES[service] + randomBytes(12).toString("hex")
-      );
+    newBrowser(service: Service = "google") {
+      const browser = makeBrowser(service);
       browsers.set(browser.subscription.endpoint, browser);
       return browser;
     },
@@ -82,7 +93,10 @@ export function useFakePush() {
           signal?.addEventListener("abort", () => reject(signal.reason));
         });
       }
+      const answer = push.answers[browser.service];
+      if (answer) return new Response(null, answer);
       if (browser.forgotten) return new Response(null, { status: 410 });
+      if (browser.rejected) return new Response(null, { status: 403 });
 
       const ttl = request.headers.get("TTL");
       const topic = request.headers.get("Topic");
@@ -108,12 +122,14 @@ export function useFakePush() {
   return push;
 }
 
-function makeBrowser(endpoint: string) {
+function makeBrowser(service: Service) {
+  const endpoint = SERVICES[service] + randomBytes(12).toString("hex");
   const keys = createECDH("prime256v1");
   keys.generateKeys();
   const auth = randomBytes(16);
 
   return {
+    service,
     subscription: {
       endpoint,
       p256dh: keys.getPublicKey("base64url"),
@@ -123,6 +139,8 @@ function makeBrowser(endpoint: string) {
     cookie: undefined as string | undefined,
     /** The service has forgotten it, as after clearing site data. */
     forgotten: false,
+    /** The service answers 403 for this browser alone. */
+    rejected: false,
     received: [] as Received[],
     decrypt(message: Buffer) {
       const salt = message.subarray(0, 16);

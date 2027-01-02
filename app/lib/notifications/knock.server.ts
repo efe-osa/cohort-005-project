@@ -124,6 +124,21 @@ export function connectToKnock() {
         { timeout: 5_000 }
       );
     },
+
+    /**
+     * Deletes someone's feed, address and messages. It can take Knock 10 minutes
+     * to finish. Does nothing if Knock doesn't have them, but an event sent to
+     * them later creates them again.
+     */
+    async deletePerson(knockId: string) {
+      try {
+        await client.users.delete(knockId, {
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch (error) {
+        if (!(error instanceof Knock.NotFoundError)) throw error;
+      }
+    },
   };
 }
 

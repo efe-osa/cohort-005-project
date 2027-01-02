@@ -11,14 +11,29 @@ export function givesUpAt(firstTriedAt: string) {
 }
 
 /**
- * When to try again if the try being made at `now` fails. The gap is as long as
- * we have been trying already, so it doubles each time, up to 10 minutes. The
- * last answer is the time to give up.
+ * How long to wait after a try made at `now`, in milliseconds. It's as long as
+ * we have been trying already, so it doubles each time, up to 10 minutes.
  */
-export function nextTryAfter(firstTriedAt: string, now: Date) {
+export function gapAfter(firstTriedAt: string, now: Date) {
   const tryingForMs = now.getTime() - Date.parse(firstTriedAt);
-  const gap = Math.min(Math.max(tryingForMs, SHORTEST_GAP_MS), LONGEST_GAP_MS);
+  return Math.min(Math.max(tryingForMs, SHORTEST_GAP_MS), LONGEST_GAP_MS);
+}
+
+/**
+ * When to try again if the try being made at `now` fails. The last answer is
+ * the time to give up.
+ */
+export function nextTryAfter(
+  firstTriedAt: string,
+  now: Date,
+  /** When the other side asked us to come back, if it did. */
+  notBefore: Date | null = null
+) {
+  const gap = gapAfter(firstTriedAt, now);
   return new Date(
-    Math.min(now.getTime() + gap, givesUpAt(firstTriedAt).getTime())
+    Math.min(
+      Math.max(now.getTime() + gap, notBefore?.getTime() ?? 0),
+      givesUpAt(firstTriedAt).getTime()
+    )
   );
 }

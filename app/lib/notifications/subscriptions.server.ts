@@ -1,9 +1,9 @@
-import { and, eq, lt, ne, notExists, or, gte } from "drizzle-orm";
+import { and, eq, lt, ne, notExists, or, gte, sql } from "drizzle-orm";
 import { createCookie, data } from "react-router";
 import { z } from "zod";
 import { db } from "~/db";
 import { PushAnswer, pushBrowsers, pushSubscriptions } from "~/db/schema";
-import { REFUSED_ADDRESS, type PushSetup } from "./push";
+import { REFUSED_ADDRESS, type PushSetup, type Refusal } from "./push";
 import type { Transaction } from "./outbox.server";
 import { isPushAddress, pushKeys } from "./push-services.server";
 
@@ -37,6 +37,7 @@ export async function readPushSetup(
       publicKey: keys.publicKey,
       endpoint: null,
       wanted: false,
+      mayOffer: false,
     };
   }
 
@@ -55,18 +56,32 @@ export async function readPushSetup(
             )
           )
           .get();
+  const record =
+    browserId === null ? undefined : findRecord(browserId, userId);
   return {
     status: "ready",
     publicKey: keys.publicKey,
     endpoint: subscription?.endpoint ?? null,
-    wanted:
-      browserId !== null && findAnswer(browserId, userId) === PushAnswer.On,
+    wanted: record?.answer === PushAnswer.On,
+    mayOffer: record === undefined || mayOfferAgain(record),
   };
 }
 
-function findAnswer(browserId: string, userId: number) {
+const DAY_MS = 24 * 60 * 60_000;
+
+/** After "Not now" we offer push once more, 30 days later. */
+function mayOfferAgain(record: typeof pushBrowsers.$inferSelect) {
+  const { answer, notNowCount, lastNotNowAt } = record;
+  if (answer !== PushAnswer.On && answer !== PushAnswer.NotNow) return false;
+  if (lastNotNowAt === null) return true;
+  return (
+    notNowCount < 2 && Date.now() - Date.parse(lastNotNowAt) >= 30 * DAY_MS
+  );
+}
+
+function findRecord(browserId: string, userId: number) {
   return db
-    .select({ answer: pushBrowsers.answer })
+    .select()
     .from(pushBrowsers)
     .where(
       and(
@@ -74,7 +89,7 @@ function findAnswer(browserId: string, userId: number) {
         eq(pushBrowsers.userId, userId)
       )
     )
-    .get()?.answer;
+    .get();
 }
 
 function saveAnswer(
@@ -140,8 +155,6 @@ export async function stopPushOfOthers(
     )
     .run();
 }
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** Deletes what we know about browsers that people no longer visit. */
 export function forgetUnvisitedBrowsers(now: Date) {
@@ -229,4 +242,47 @@ export async function turnPushOff(request: Request, userId: number) {
     },
     { behavior: "immediate" }
   );
+}
+
+/**
+ * Remembers that someone turned push down in this browser, which decides when
+ * it may be offered again. Doesn't stop push that is on. Gives back the
+ * `Set-Cookie` header to answer with.
+ */
+export async function savePushRefusal(
+  request: Request,
+  userId: number,
+  refusal: Refusal
+) {
+  const browserId = (await browserIdOf(request)) ?? crypto.randomUUID();
+  if (refusal === "not-now") {
+    const now = new Date().toISOString();
+    db.insert(pushBrowsers)
+      .values({
+        browserId,
+        userId,
+        answer: PushAnswer.NotNow,
+        notNowCount: 1,
+        lastNotNowAt: now,
+        lastVisitAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [pushBrowsers.browserId, pushBrowsers.userId],
+        // Leaves any other answer: another tab may have turned push on, and
+        // "Off" or "Block" counts for longer than this does.
+        set: {
+          notNowCount: sql`${pushBrowsers.notNowCount} + 1`,
+          lastNotNowAt: now,
+          lastVisitAt: now,
+        },
+      })
+      .run();
+  } else {
+    const answer =
+      refusal === "blocked" ? PushAnswer.Blocked : PushAnswer.Unsupported;
+    db.transaction((tx) => saveAnswer(tx, browserId, userId, answer), {
+      behavior: "immediate",
+    });
+  }
+  return browserCookie.serialize(browserId);
 }

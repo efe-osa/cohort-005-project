@@ -487,7 +487,7 @@ describe("approving a purchase the Buyer made for themselves", () => {
     ).toEqual([second, first]);
     for (const teamLicence of [first, second]) {
       expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
-        location: "/settings",
+        location: "/settings?requested=refund",
       });
       expect(await approve((await openRequest()).id)).toMatchObject({
         status: 200,
@@ -547,7 +547,7 @@ describe("approving a Team Licence", () => {
       (await coursePage(base.user.id)).refundablePurchases.map(({ id }) => id)
     ).toEqual([other, own]);
     expect(await requestRefund(base.user.id, own)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -597,11 +597,32 @@ describe("approving a Team Licence", () => {
 });
 
 describe("the Buyer's own Refund Requests, in Settings", () => {
-  async function settings(userId: number) {
+  async function settings(userId: number, search?: string) {
     return settingsRoute.loader(
-      await routeArgs({ pattern: "/settings", params: {}, userId })
+      await routeArgs({ pattern: "/settings", params: {}, userId, search })
     );
   }
+
+  it("says so when they have just made one, while it's still Open", async () => {
+    const search = "?requested=refund";
+    await buy(base.user.id);
+    expect(await settings(base.user.id, search)).toMatchObject({
+      justRequestedRefund: false,
+    });
+
+    await requestRefund(base.user.id);
+    expect(await settings(base.user.id, search)).toMatchObject({
+      justRequestedRefund: true,
+    });
+    expect(await settings(base.user.id)).toMatchObject({
+      justRequestedRefund: false,
+    });
+
+    await approve((await openRequest()).id);
+    expect(await settings(base.user.id, search)).toMatchObject({
+      justRequestedRefund: false,
+    });
+  });
 
   it("moves a request from Open to decided, with the full reason it was Declined", async () => {
     await buy(base.user.id);
@@ -735,7 +756,7 @@ describe("Refund Eligibility", () => {
       { amount: 5000 },
     ]);
     expect(await requestRefund(base.user.id)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -820,7 +841,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
 
   it("gets a Refund Request for the purchase they chose, not the latest", async () => {
     expect(await requestRefund(base.user.id, own)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
 
     expect(await openRequest()).toMatchObject({
@@ -842,7 +863,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       status: 403,
     });
     expect(await requestRefund(base.user.id, own)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -856,7 +877,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       status: 403,
     });
     expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -870,7 +891,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       status: 403,
     });
     expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -884,7 +905,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       status: 409,
     });
     expect(await requestRefund(base.user.id, own)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 
@@ -898,7 +919,7 @@ describe("a Buyer with a purchase for themselves and a Team Licence", () => {
       status: 403,
     });
     expect(await requestRefund(base.user.id, teamLicence)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
   });
 });
@@ -915,7 +936,7 @@ describe("a Team Admin who is not enrolled in the course", () => {
 
     const [offered] = page.refundablePurchases;
     expect(await requestRefund(base.user.id, offered.id)).toMatchObject({
-      location: "/settings",
+      location: "/settings?requested=refund",
     });
     expect((await coursePage(base.user.id)).refundablePurchases).toEqual([]);
   });

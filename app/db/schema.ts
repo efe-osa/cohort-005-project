@@ -503,6 +503,18 @@ export const outboxEvents = sqliteTable(
   (table) => [index("outbox_events_due_idx").on(table.status, table.nextTryAt)]
 );
 
+// People whose data Knock must still delete. Not linked to `users`, because the
+// account can be gone by then. See `clean-up.server.ts`.
+export const knockDeletions = sqliteTable("knock_deletions", {
+  knockId: text("knock_id").primaryKey(),
+  // A deletion from this time on is the last one. An event sent before then can
+  // bring the person back at Knock.
+  finalFrom: text("final_from").notNull(),
+  // Null until the job first tries this deletion. There are usually two.
+  firstTriedAt: text("first_tried_at"),
+  nextTryAt: text("next_try_at").notNull(),
+});
+
 // What the developer has already been told is broken, so that they're told once.
 // See `outages.server.ts`.
 export const outages = sqliteTable(
@@ -535,6 +547,12 @@ export enum PushAnswer {
   On = "on",
   /** Turned off in Settings. */
   Off = "off",
+  /** Said "Not now" to an offer, or closed or ignored the browser's prompt. */
+  NotNow = "not-now",
+  /** Chose "Block" in the browser's prompt. */
+  Blocked = "blocked",
+  /** The browser uses a push service we don't know. */
+  Unsupported = "unsupported",
 }
 
 // What someone last chose about push in one browser. Kept when they sign out,
@@ -547,7 +565,10 @@ export const pushBrowsers = sqliteTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id),
+    // `NotNow` only if they never gave another: it doesn't replace one.
     answer: text("answer").notNull().$type<PushAnswer>(),
+    notNowCount: integer("not_now_count").notNull().default(0),
+    lastNotNowAt: text("last_not_now_at"),
     lastVisitAt: text("last_visit_at").notNull(),
   },
   (table) => [
@@ -609,6 +630,18 @@ export const pushSends = sqliteTable(
     subscriptionId: integer("subscription_id")
       .notNull()
       .references(() => pushSubscriptions.id, { onDelete: "cascade" }),
+    // Both null until the job first tries to send it.
+    firstTriedAt: text("first_tried_at"),
+    nextTryAt: text("next_try_at"),
+    // Why the last try failed: a status, or the name of an error.
+    lastError: text("last_error"),
   },
   (table) => [primaryKey({ columns: [table.eventId, table.subscriptionId] })]
 );
+
+// When each push service last took a push, so that the developer hears once
+// about one that stops. See `push-problems.server.ts`.
+export const pushServices = sqliteTable("push_services", {
+  service: text("service").primaryKey(),
+  lastAcceptedAt: text("last_accepted_at").notNull(),
+});

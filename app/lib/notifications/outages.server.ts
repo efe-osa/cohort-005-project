@@ -3,6 +3,16 @@ import { db } from "~/db";
 import { outages } from "~/db/schema";
 import { raiseAlert, type Alert } from "./alerts.server";
 
+/** Whether the developer has been told about it, and it isn't over yet. */
+export function isKnownOutage(area: string, key: string) {
+  const outage = db
+    .select()
+    .from(outages)
+    .where(and(eq(outages.area, area), eq(outages.key, key)))
+    .get();
+  return outage !== undefined;
+}
+
 /**
  * Tells the developer once about each thing that is broken. Call it at every run
  * of the job, also when nothing is.
